@@ -15,4 +15,4 @@ Linux hardware control utility for Gigabyte A16 CVH laptops built with Rust and 
 
 ## Install
 
-Run `scripts/install-gacc16.sh` from the repository root.
+Run `chmod +x scripts/install-gacc16.sh` to grant permissions then run `bash install-fan-app.sh` from the repository root.
