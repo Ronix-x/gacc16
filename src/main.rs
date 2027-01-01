@@ -2781,4 +2781,43 @@ mod tests {
         // A second refresh exercises the delta paths.
         app.refresh();
     }
+
+    #[test]
+    fn every_tab_renders_without_panic() {
+        let mut app = App::new(false);
+        app.refresh();
+        app.refresh();
+
+        let tabs = [
+            Tab::Dashboard,
+            Tab::Fans,
+            Tab::Profiles,
+            Tab::Gpu,
+            Tab::Battery,
+            Tab::Display,
+            Tab::Keyboard,
+            Tab::System,
+            Tab::Diagnostics,
+            Tab::Settings,
+        ];
+        let ctx = egui::Context::default();
+        for tab in tabs {
+            app.tab = tab;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1100.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            // One or two frames so deferred layout/popups settle.
+            for _ in 0..2 {
+                let _ = ctx.run(input.clone(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        app.render_content(ui);
+                    });
+                });
+            }
+        }
+    }
 }
