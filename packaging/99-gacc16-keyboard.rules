@@ -1,0 +1,19 @@
+# Gigabyte GAMING A16 CVH/CTH keyboard RGB (USB 0414:8104 / 0414:8105)
+#
+# The keyboard's standard key/mouse interfaces stay locked down. Only the two
+# lighting interfaces are opened up:
+#   USB interface 03 -> vendor feature reports (usage page 0xFF01, effects)
+#   USB interface 04 -> HID LampArray (usage page 0x59, full RGB)
+#
+# We match on the ID_* properties that usb_id already sets on the hidraw node:
+# combining ATTRS from the USB device (idVendor/idProduct) and the interface
+# (bInterfaceNumber) in one rule does not match, because udev resolves all
+# ATTRS keys against a single parent device.
+#
+# Members of the "input" group can access the nodes; TAG+="uaccess" also grants
+# an ACL to the active desktop session without waiting for a group re-login.
+
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ENV{ID_VENDOR_ID}=="0414", ENV{ID_MODEL_ID}=="8104", ENV{ID_USB_INTERFACE_NUM}=="03", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ENV{ID_VENDOR_ID}=="0414", ENV{ID_MODEL_ID}=="8104", ENV{ID_USB_INTERFACE_NUM}=="04", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ENV{ID_VENDOR_ID}=="0414", ENV{ID_MODEL_ID}=="8105", ENV{ID_USB_INTERFACE_NUM}=="03", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ENV{ID_VENDOR_ID}=="0414", ENV{ID_MODEL_ID}=="8105", ENV{ID_USB_INTERFACE_NUM}=="04", MODE="0660", GROUP="input", TAG+="uaccess"

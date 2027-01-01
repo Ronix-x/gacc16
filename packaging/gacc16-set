@@ -1,49 +1,188 @@
 #!/usr/bin/env bash
+# gacc16-set - scoped root helper for the gacc16 GUI.
+#
+# The GUI runs as the normal user and invokes this file through a single
+# sudoers entry (NOPASSWD). Every argument is validated here before anything
+# is written to sysfs, so the sudoers rule only exposes these curated actions.
+#
+# gacc16-helper-version: 2
 set -euo pipefail
 
+VERSION=2
+
+# Locate the Gigabyte platform device exposed by the aorus-laptop driver
+# (https://github.com/Ronix-x/gigabyte-laptop-wmi or compatible).
 d=""
-for cand in /sys/devices/platform/aorus_laptop /sys/devices/platform/gigabyte_laptop /sys/devices/platform/gigabyte_wmi; do
-  if [[ -d "$cand" ]]; then d="$cand"; break; fi
+for cand in \
+  /sys/devices/platform/aorus_laptop \
+  /sys/devices/platform/gigabyte_laptop \
+  /sys/devices/platform/gigabyte_wmi
+do
+  if [[ -d "$cand" ]]; then
+    d="$cand"
+    break
+  fi
 done
 
 op="${1:-}"
 v="${2:-}"
 
+need_platform() {
+  [[ -n "$d" ]] || {
+    echo "Gigabyte platform device not found (is the aorus_laptop driver loaded?)" >&2
+    exit 1
+  }
+}
+
+# Map a fan speed percentage (0-100) to the value the EC expects.
+#
+# Current aorus-laptop drivers pass the value straight to the EC and cap it at
+# 229 (229 == 100%). The older 0.1.x driver validated 25-100 in steps of 5 and
+# treated the number as a percentage. The fan_pwm attribute was added in the
+# 0.2.0 series, so its presence distinguishes the two protocols.
+fan_percent_to_native() {
+  local pct="$1"
+  if [[ -e "$d/fan_pwm" ]]; then
+    echo $(( pct * 229 / 100 ))
+  else
+    local legacy=$(( (pct + 2) / 5 * 5 ))
+    (( legacy < 25 )) && legacy=25
+    (( legacy > 100 )) && legacy=100
+    echo "$legacy"
+  fi
+}
+
 case "$op" in
+  version)
+    echo "$VERSION"
+    ;;
+
   mode)
-    [[ "$v" =~ ^[012]$ ]] || exit 2
-    [[ -n "$d" && -w "$d/fan_mode" ]] || { echo "fan_mode not writable" >&2; exit 1; }
+    # Driver fan modes: 0 Normal, 1 Silent, 2 Gaming,
+    # 3 Custom, 4 Auto, 5 Fixed.
+    [[ "$v" =~ ^[0-5]$ ]] || { echo "mode must be an integer 0-5" >&2; exit 2; }
+    need_platform
+    [[ -w "$d/fan_mode" ]] || { echo "fan_mode is not writable" >&2; exit 1; }
     printf '%s\n' "$v" > "$d/fan_mode"
     ;;
+
   speed)
-    [[ "$v" =~ ^[0-9]{1,3}$ ]] || exit 2
-    (( v >= 40 && v <= 100 && v % 5 == 0 )) || exit 2
-    [[ -n "$d" && -w "$d/fan_mode" && -w "$d/fan_custom_speed" ]] || { echo "custom fan sysfs missing" >&2; exit 1; }
+    # Input is always a percentage (0-100); native EC scaling happens here.
+    [[ "$v" =~ ^[0-9]{1,3}$ ]] || { echo "speed must be a percentage 0-100" >&2; exit 2; }
+    (( v >= 0 && v <= 100 )) || { echo "speed must be between 0 and 100 percent" >&2; exit 2; }
+    need_platform
+    [[ -w "$d/fan_mode" && -w "$d/fan_custom_speed" ]] || {
+      echo "custom fan sysfs nodes are missing or not writable" >&2
+      exit 1
+    }
+    native="$(fan_percent_to_native "$v")"
+    # Fixed mode (5) is required for fan_custom_speed to take effect.
     printf '5\n' > "$d/fan_mode"
-    printf '%s\n' "$v" > "$d/fan_custom_speed"
+    printf '%s\n' "$native" > "$d/fan_custom_speed"
     ;;
+
   limit)
-    [[ "$v" =~ ^[0-9]{1,3}$ ]] || exit 2
-    (( v >= 60 && v <= 100 )) || exit 2
-    [[ -n "$d" && -w "$d/charge_mode" && -w "$d/charge_limit" ]] || { echo "charge_limit sysfs missing" >&2; exit 1; }
+    [[ "$v" =~ ^[0-9]{1,3}$ ]] || { echo "limit must be 60-100" >&2; exit 2; }
+    (( v >= 60 && v <= 100 )) || { echo "charge limit must be between 60 and 100" >&2; exit 2; }
+    need_platform
+    [[ -w "$d/charge_mode" && -w "$d/charge_limit" ]] || {
+      echo "charge_limit sysfs nodes are missing or not writable" >&2
+      exit 1
+    }
+    # Custom charging mode (1) must be enabled for the limit to apply.
     printf '1\n' > "$d/charge_mode"
     printf '%s\n' "$v" > "$d/charge_limit"
     ;;
+
   profile)
-    case "$v" in low-power|balanced|performance) ;; *) exit 2 ;; esac
-    [[ -w /sys/firmware/acpi/platform_profile ]] || { echo "platform_profile not writable" >&2; exit 1; }
+    case "$v" in
+      low-power|balanced|performance) ;;
+      *) echo "profile must be low-power, balanced or performance" >&2; exit 2 ;;
+    esac
+    [[ -w /sys/firmware/acpi/platform_profile ]] || {
+      echo "ACPI platform_profile is not available on this machine" >&2
+      exit 1
+    }
     printf '%s\n' "$v" > /sys/firmware/acpi/platform_profile
     ;;
+
   brightness)
-    [[ "$v" =~ ^[0-9]{1,3}$ ]] || exit 2
-    (( v >= 5 && v <= 100 )) || exit 2
-    bl=$(find /sys/class/backlight -maxdepth 1 -mindepth 1 | head -n1 || true)
-    [[ -n "$bl" && -r "$bl/max_brightness" && -w "$bl/brightness" ]] || { echo "backlight not writable" >&2; exit 1; }
-    max=$(<"$bl/max_brightness")
+    [[ "$v" =~ ^[0-9]{1,3}$ ]] || { echo "brightness must be 5-100" >&2; exit 2; }
+    (( v >= 5 && v <= 100 )) || { echo "brightness must be between 5 and 100" >&2; exit 2; }
+    bl=""
+    for cand in /sys/class/backlight/*; do
+      if [[ -e "$cand/max_brightness" && -w "$cand/brightness" ]]; then
+        bl="$cand"
+        break
+      fi
+    done
+    [[ -n "$bl" ]] || { echo "no writable backlight device found" >&2; exit 1; }
+    max="$(<"$bl/max_brightness")"
+    [[ "$max" =~ ^[0-9]+$ && "$max" -gt 0 ]] || { echo "invalid backlight max_brightness" >&2; exit 1; }
     target=$(( max * v / 100 ))
     printf '%s\n' "$target" > "$bl/brightness"
     ;;
+
+  boost)
+    # v=1 enables CPU turbo/boost, v=0 disables it.
+    [[ "$v" =~ ^[01]$ ]] || { echo "boost must be 0 or 1" >&2; exit 2; }
+    if [[ -w /sys/devices/system/cpu/intel_pstate/no_turbo ]]; then
+      # no_turbo uses inverted semantics: 0 = turbo allowed.
+      printf '%s\n' "$(( 1 - v ))" > /sys/devices/system/cpu/intel_pstate/no_turbo
+    elif [[ -w /sys/devices/system/cpu/cpufreq/boost ]]; then
+      printf '%s\n' "$v" > /sys/devices/system/cpu/cpufreq/boost
+    else
+      echo "CPU boost control not found (intel_pstate/no_turbo or cpufreq/boost)" >&2
+      exit 1
+    fi
+    ;;
+
+  tdp)
+    # Sustained (PL1 / long_term) RAPL power limit in watts.
+    [[ "$v" =~ ^[0-9]{1,3}$ ]] || { echo "tdp must be a watt value 10-150" >&2; exit 2; }
+    (( v >= 10 && v <= 150 )) || { echo "tdp out of supported range (10-150 W)" >&2; exit 2; }
+    f=/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw
+    [[ -w "$f" ]] || { echo "RAPL long-term power limit is not writable" >&2; exit 1; }
+    printf '%s\n' "$(( v * 1000000 ))" > "$f"
+    ;;
+
+  gpu-boost)
+    # EC Dynamic Boost / GPU QBOOST level, 0-3 on current drivers.
+    [[ "$v" =~ ^[0-3]$ ]] || { echo "gpu-boost must be an integer 0-3" >&2; exit 2; }
+    need_platform
+    [[ -w "$d/gpu_boost" ]] || { echo "gpu_boost node is missing or not writable" >&2; exit 1; }
+    printf '%s\n' "$v" > "$d/gpu_boost"
+    ;;
+
+  kbd)
+    # Keyboard backlight brightness as a percentage.
+    [[ "$v" =~ ^[0-9]{1,3}$ ]] || { echo "kbd brightness must be 0-100" >&2; exit 2; }
+    (( v >= 0 && v <= 100 )) || { echo "kbd brightness must be between 0 and 100" >&2; exit 2; }
+    led=""
+    for cand in /sys/class/leds/*kbd* /sys/class/leds/*keyboard*; do
+      if [[ -e "$cand/max_brightness" && -w "$cand/brightness" ]]; then
+        led="$cand"
+        break
+      fi
+    done
+    [[ -n "$led" ]] || { echo "no writable keyboard backlight LED found" >&2; exit 1; }
+    max="$(<"$led/max_brightness")"
+    [[ "$max" =~ ^[0-9]+$ && "$max" -gt 0 ]] || { echo "invalid keyboard max_brightness" >&2; exit 1; }
+    target=$(( max * v / 100 ))
+    printf '%s\n' "$target" > "$led/brightness"
+    ;;
+
+  energy)
+    # energy_uj is root-readable only on hardened kernels; the GUI samples it
+    # twice and converts the counter delta into watts.
+    f=/sys/class/powercap/intel-rapl:0/energy_uj
+    [[ -r "$f" ]] || { echo "RAPL energy counter not readable" >&2; exit 1; }
+    cat "$f"
+    ;;
+
   *)
+    echo "unknown or missing operation: ${op:-<none>}" >&2
+    echo "usage: gacc16-set {version|mode|speed|limit|profile|brightness|boost|tdp|gpu-boost|kbd|energy} [value]" >&2
     exit 2
     ;;
 esac
