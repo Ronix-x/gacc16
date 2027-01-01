@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+d=""
+for cand in /sys/devices/platform/aorus_laptop /sys/devices/platform/gigabyte_laptop /sys/devices/platform/gigabyte_wmi; do
+  if [[ -d "$cand" ]]; then d="$cand"; break; fi
+done
+
+op="${1:-}"
+v="${2:-}"
+
+case "$op" in
+  mode)
+    [[ "$v" =~ ^[012]$ ]] || exit 2
+    [[ -n "$d" && -w "$d/fan_mode" ]] || { echo "fan_mode not writable" >&2; exit 1; }
+    printf '%s\n' "$v" > "$d/fan_mode"
+    ;;
+  speed)
+    [[ "$v" =~ ^[0-9]{1,3}$ ]] || exit 2
+    (( v >= 40 && v <= 100 && v % 5 == 0 )) || exit 2
+    [[ -n "$d" && -w "$d/fan_mode" && -w "$d/fan_custom_speed" ]] || { echo "custom fan sysfs missing" >&2; exit 1; }
+    printf '5\n' > "$d/fan_mode"
+    printf '%s\n' "$v" > "$d/fan_custom_speed"
+    ;;
+  limit)
+    [[ "$v" =~ ^[0-9]{1,3}$ ]] || exit 2
+    (( v >= 60 && v <= 100 )) || exit 2
+    [[ -n "$d" && -w "$d/charge_mode" && -w "$d/charge_limit" ]] || { echo "charge_limit sysfs missing" >&2; exit 1; }
+    printf '1\n' > "$d/charge_mode"
+    printf '%s\n' "$v" > "$d/charge_limit"
+    ;;
+  profile)
+    case "$v" in low-power|balanced|performance) ;; *) exit 2 ;; esac
+    [[ -w /sys/firmware/acpi/platform_profile ]] || { echo "platform_profile not writable" >&2; exit 1; }
+    printf '%s\n' "$v" > /sys/firmware/acpi/platform_profile
+    ;;
+  brightness)
+    [[ "$v" =~ ^[0-9]{1,3}$ ]] || exit 2
+    (( v >= 5 && v <= 100 )) || exit 2
+    bl=$(find /sys/class/backlight -maxdepth 1 -mindepth 1 | head -n1 || true)
+    [[ -n "$bl" && -r "$bl/max_brightness" && -w "$bl/brightness" ]] || { echo "backlight not writable" >&2; exit 1; }
+    max=$(<"$bl/max_brightness")
+    target=$(( max * v / 100 ))
+    printf '%s\n' "$target" > "$bl/brightness"
+    ;;
+  *)
+    exit 2
+    ;;
+esac
