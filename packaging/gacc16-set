@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-# gacc16-set - scoped root helper for the gacc16 GUI.
-#
-# The GUI runs as the normal user and invokes this file through a single
-# sudoers entry (NOPASSWD). Every argument is validated here before anything
-# is written to sysfs, so the sudoers rule only exposes these curated actions.
-#
-# gacc16-helper-version: 2
 set -euo pipefail
 
 VERSION=2
 
-# Locate the Gigabyte platform device exposed by the aorus-laptop driver
-# (https://github.com/Ronix-x/gigabyte-laptop-wmi or compatible).
 d=""
 for cand in \
   /sys/devices/platform/aorus_laptop \
@@ -34,12 +25,6 @@ need_platform() {
   }
 }
 
-# Map a fan speed percentage (0-100) to the value the EC expects.
-#
-# Current aorus-laptop drivers pass the value straight to the EC and cap it at
-# 229 (229 == 100%). The older 0.1.x driver validated 25-100 in steps of 5 and
-# treated the number as a percentage. The fan_pwm attribute was added in the
-# 0.2.0 series, so its presence distinguishes the two protocols.
 fan_percent_to_native() {
   local pct="$1"
   if [[ -e "$d/fan_pwm" ]]; then
@@ -58,8 +43,6 @@ case "$op" in
     ;;
 
   mode)
-    # Driver fan modes: 0 Normal, 1 Silent, 2 Gaming,
-    # 3 Custom, 4 Auto, 5 Fixed.
     [[ "$v" =~ ^[0-5]$ ]] || { echo "mode must be an integer 0-5" >&2; exit 2; }
     need_platform
     [[ -w "$d/fan_mode" ]] || { echo "fan_mode is not writable" >&2; exit 1; }
@@ -67,7 +50,6 @@ case "$op" in
     ;;
 
   speed)
-    # Input is always a percentage (0-100); native EC scaling happens here.
     [[ "$v" =~ ^[0-9]{1,3}$ ]] || { echo "speed must be a percentage 0-100" >&2; exit 2; }
     (( v >= 0 && v <= 100 )) || { echo "speed must be between 0 and 100 percent" >&2; exit 2; }
     need_platform
@@ -76,7 +58,6 @@ case "$op" in
       exit 1
     }
     native="$(fan_percent_to_native "$v")"
-    # Fixed mode (5) is required for fan_custom_speed to take effect.
     printf '5\n' > "$d/fan_mode"
     printf '%s\n' "$native" > "$d/fan_custom_speed"
     ;;
@@ -89,7 +70,6 @@ case "$op" in
       echo "charge_limit sysfs nodes are missing or not writable" >&2
       exit 1
     }
-    # Custom charging mode (1) must be enabled for the limit to apply.
     printf '1\n' > "$d/charge_mode"
     printf '%s\n' "$v" > "$d/charge_limit"
     ;;
@@ -124,10 +104,8 @@ case "$op" in
     ;;
 
   boost)
-    # v=1 enables CPU turbo/boost, v=0 disables it.
     [[ "$v" =~ ^[01]$ ]] || { echo "boost must be 0 or 1" >&2; exit 2; }
     if [[ -w /sys/devices/system/cpu/intel_pstate/no_turbo ]]; then
-      # no_turbo uses inverted semantics: 0 = turbo allowed.
       printf '%s\n' "$(( 1 - v ))" > /sys/devices/system/cpu/intel_pstate/no_turbo
     elif [[ -w /sys/devices/system/cpu/cpufreq/boost ]]; then
       printf '%s\n' "$v" > /sys/devices/system/cpu/cpufreq/boost
@@ -138,7 +116,6 @@ case "$op" in
     ;;
 
   tdp)
-    # Sustained (PL1 / long_term) RAPL power limit in watts.
     [[ "$v" =~ ^[0-9]{1,3}$ ]] || { echo "tdp must be a watt value 10-150" >&2; exit 2; }
     (( v >= 10 && v <= 150 )) || { echo "tdp out of supported range (10-150 W)" >&2; exit 2; }
     f=/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw
@@ -147,7 +124,6 @@ case "$op" in
     ;;
 
   gpu-boost)
-    # EC Dynamic Boost / GPU QBOOST level, 0-3 on current drivers.
     [[ "$v" =~ ^[0-3]$ ]] || { echo "gpu-boost must be an integer 0-3" >&2; exit 2; }
     need_platform
     [[ -w "$d/gpu_boost" ]] || { echo "gpu_boost node is missing or not writable" >&2; exit 1; }
@@ -155,7 +131,6 @@ case "$op" in
     ;;
 
   kbd)
-    # Keyboard backlight brightness as a percentage.
     [[ "$v" =~ ^[0-9]{1,3}$ ]] || { echo "kbd brightness must be 0-100" >&2; exit 2; }
     (( v >= 0 && v <= 100 )) || { echo "kbd brightness must be between 0 and 100" >&2; exit 2; }
     led=""
@@ -173,8 +148,6 @@ case "$op" in
     ;;
 
   energy)
-    # energy_uj is root-readable only on hardened kernels; the GUI samples it
-    # twice and converts the counter delta into watts.
     f=/sys/class/powercap/intel-rapl:0/energy_uj
     [[ -r "$f" ]] || { echo "RAPL energy counter not readable" >&2; exit 1; }
     cat "$f"
