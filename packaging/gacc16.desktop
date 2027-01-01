@@ -1,6 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=gacc16
+Comment=Gigabyte A16 laptop control: fans, power, battery, display and keyboard RGB
 Exec=/usr/local/bin/gacc16
 Icon=preferences-system
-Categories=System;
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=gigabyte;aorus;fan;rgb;battery;laptop;
+StartupNotify=true
