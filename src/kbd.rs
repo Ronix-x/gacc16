@@ -1,21 +1,3 @@
-//! RGB keyboard control for the Gigabyte GAMING A16 (CVH/CTH) USB-HID keyboard.
-//!
-//! The keyboard (`0414:8104` / `0414:8105`) exposes five HID interfaces. Two
-//! of them carry lighting control:
-//!
-//! * Interface 3, HID usage page `0xFF01`: a vendor feature report with
-//!   firmware effects (static / breathing / wave) and an 8-colour palette.
-//!   Report layout (9 bytes on the wire through hidraw, leading 0x00 is the
-//!   hidraw/hidapi report-id byte):
-//!   `00 08 00 <effect> <speed> <brightness> <palette> 01 <checksum>`
-//! * Interface 4, standard HID LampArray (usage page `0x59`): full-RGB static
-//!   colour via LampRangeUpdateReport (0x05) and LampArrayControlReport (0x06).
-//!
-//! The vendor protocol matches the A16 CVH control-center implementation;
-//! the LampArray protocol follows the community `gigabyte-kbd` tool.
-//!
-//! Access to the hidraw nodes is granted by `packaging/99-gacc16-keyboard.rules`.
-
 use std::fs;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -25,9 +7,7 @@ pub const PIDS: [u16; 2] = [0x8104, 0x8105];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Protocol {
-    /// Vendor usage page 0xFF01: firmware effects + palette.
     Vendor,
-    /// Standard HID LampArray usage page 0x59: full RGB static colour.
     LampArray,
 }
 
@@ -66,7 +46,6 @@ impl Effect {
 
     fn effect_id(self) -> u8 {
         match self {
-            // Off reuses the static effect id with brightness 0.
             Self::Static | Self::Off => 0x01,
             Self::Breathing => 0x02,
             Self::Wave => 0x03,
@@ -74,13 +53,15 @@ impl Effect {
     }
 }
 
-/// Find the lighting hidraw node, preferring the vendor effect interface.
-pub fn find_device() -> Option<Device> {
-    let entries = fs::read_dir("/sys/class/hidraw").ok()?;
-    let mut lamparray: Option<PathBuf> = None;
+pub fn find_devices() -> Vec<Device> {
+    let Ok(entries) = fs::read_dir("/sys/class/hidraw") else {
+        return Vec::new();
+    };
+    let mut vendor: Option<Device> = None;
+    let mut lamparray: Option<Device> = None;
 
     for entry in entries.flatten() {
-        let hidraw_dir = entry.path(); // /sys/class/hidraw/hidrawN
+        let hidraw_dir = entry.path();
         let hid_dev = hidraw_dir.join("device");
 
         let uevent = fs::read_to_string(hid_dev.join("uevent")).unwrap_or_default();
@@ -99,42 +80,69 @@ pub fn find_device() -> Option<Device> {
         }
 
         let descriptor = fs::read(hid_dev.join("report_descriptor")).unwrap_or_default();
-        let node = PathBuf::from("/dev").join(hidraw_dir.file_name()?);
+        let Some(name) = hidraw_dir.file_name() else {
+            continue;
+        };
+        let node = PathBuf::from("/dev").join(name);
 
-        // Usage page 0xFF01 is encoded as the 16-bit Usage Page item `06 01 FF`.
-        if descriptor.windows(3).any(|w| w == [0x06, 0x01, 0xFF]) {
-            return Some(Device { path: node, protocol: Protocol::Vendor });
+        if vendor.is_none() && descriptor.windows(3).any(|w| w == [0x06, 0x01, 0xFF]) {
+            vendor = Some(Device {
+                path: node.clone(),
+                protocol: Protocol::Vendor,
+            });
         }
-        // Usage page 0x59 is the short item `05 59`.
-        if descriptor.windows(2).any(|w| w == [0x05, 0x59]) {
-            lamparray = Some(node);
+        if lamparray.is_none() && descriptor.windows(2).any(|w| w == [0x05, 0x59]) {
+            lamparray = Some(Device {
+                path: node,
+                protocol: Protocol::LampArray,
+            });
         }
     }
 
-    lamparray.map(|path| Device { path, protocol: Protocol::LampArray })
+    let mut out = Vec::new();
+    if let Some(d) = vendor {
+        out.push(d);
+    }
+    if let Some(d) = lamparray {
+        out.push(d);
+    }
+    out
 }
 
-/// True when the current user can open the node read-write (udev rule active).
+pub fn apply_any(
+    devices: &[Device],
+    effect: Effect,
+    rgb: [u8; 3],
+    brightness_percent: u8,
+    speed: u8,
+) -> Result<Protocol, String> {
+    if devices.is_empty() {
+        return Err("Keyboard HID interface not found".to_string());
+    }
+    let mut last_err = String::new();
+    for dev in devices {
+        match apply(dev, effect, rgb, brightness_percent, speed) {
+            Ok(()) => return Ok(dev.protocol),
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
+}
+
 pub fn is_writable(dev: &Device) -> bool {
     fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open(&dev.path)
-        .map(|f| drop(f))
+        .map(drop)
         .is_ok()
 }
 
-// ---- pure protocol helpers (unit tested) ---------------------------------
-
-/// Checksum used by the vendor 9-byte report: 255 minus the sum of the first
-/// eight bytes (wrapping u8 addition).
 pub fn checksum8(body: &[u8; 8]) -> u8 {
     let sum = body.iter().fold(0u8, |acc, b| acc.wrapping_add(*b));
     255u8.wrapping_sub(sum)
 }
 
-/// The firmware brightness field treats 0-4 as discrete levels (x25) and
-/// 5-100 as a direct percentage.
 pub fn map_brightness(percent: u8) -> u8 {
     if percent <= 4 {
         percent.saturating_mul(25)
@@ -143,8 +151,6 @@ pub fn map_brightness(percent: u8) -> u8 {
     }
 }
 
-/// The vendor effect report takes an 8-entry firmware palette index rather
-/// than raw RGB; pick the nearest colour.
 pub fn palette_index(r: u8, g: u8, b: u8) -> u8 {
     const PALETTE: [(u8, u8, u8, u8); 8] = [
         (0, 0, 0, 0),
@@ -168,8 +174,6 @@ pub fn palette_index(r: u8, g: u8, b: u8) -> u8 {
         .unwrap_or(7)
 }
 
-/// Build the 9-byte vendor feature report (first byte 0x00 is the hidraw
-/// report-id placeholder for a device without numbered reports).
 pub fn vendor_report(
     effect: Effect,
     r: u8,
@@ -184,7 +188,7 @@ pub fn vendor_report(
         map_brightness(brightness_percent)
     };
     let color = if effect == Effect::Wave {
-        8 // Wave uses a firmware rainbow, not the palette.
+        8
     } else if effect == Effect::Off {
         0
     } else {
@@ -206,14 +210,9 @@ pub fn vendor_report(
     report
 }
 
-// ---- hidraw transport -----------------------------------------------------
-
 fn hid_ioc(dir_read_write: u32, nr: u32, len: usize) -> libc::c_ulong {
-    // _IOC(_IOC_READ|_IOC_WRITE, 'H', nr, len) on Linux:
-    // dir bits 30-31 = 3, size bits 16-29, type bits 8-15, nr bits 0-7.
     let _ = dir_read_write;
-    (0xC000_0000u64 | ((len as u64) << 16) | ((b'H' as u64) << 8) | nr as u64)
-        as libc::c_ulong
+    (0xC000_0000u64 | ((len as u64) << 16) | ((b'H' as u64) << 8) | nr as u64) as libc::c_ulong
 }
 
 fn sfeature(fd: i32, data: &[u8]) -> Result<(), String> {
@@ -267,34 +266,23 @@ fn send_vendor(
     sfeature(file.as_raw_fd(), &report)
 }
 
-fn send_lamparray(
-    path: &Path,
-    r: u8,
-    g: u8,
-    b: u8,
-    brightness_percent: u8,
-) -> Result<(), String> {
+fn send_lamparray(path: &Path, r: u8, g: u8, b: u8, brightness_percent: u8) -> Result<(), String> {
     let file = open_rw(path)?;
     let fd = file.as_raw_fd();
 
-    // Read LampArrayAttributesReport (id 0x01, 23 bytes) for lamp count.
     let mut attrs = [0u8; 23];
     attrs[0] = 0x01;
     gfeature(fd, &mut attrs)?;
     let count = u16::from_le_bytes([attrs[1], attrs[2]]).max(1);
     let end = count - 1;
 
-    // Leave autonomous firmware mode so host reports take effect.
     sfeature(fd, &[0x06, 0x00])?;
 
-    // The device ignores the LampArray intensity channel; emulate brightness
-    // by scaling the RGB values.
     let scale = brightness_percent.clamp(0, 100) as f32 / 100.0;
     let sr = (f32::from(r) * scale).round().clamp(0.0, 255.0) as u8;
     let sg = (f32::from(g) * scale).round().clamp(0.0, 255.0) as u8;
     let sb = (f32::from(b) * scale).round().clamp(0.0, 255.0) as u8;
 
-    // LampRangeUpdateReport (id 0x05): flags, start u16, end u16, RGB, intensity.
     let report = [
         0x05,
         0x01,
@@ -310,7 +298,6 @@ fn send_lamparray(
     sfeature(fd, &report)
 }
 
-/// Apply the requested lighting state to the keyboard.
 pub fn apply(
     dev: &Device,
     effect: Effect,
@@ -324,8 +311,6 @@ pub fn apply(
             if effect == Effect::Off {
                 send_lamparray(&dev.path, 0, 0, 0, 0)
             } else {
-                // LampArray is static-colour only; breathing/wave are driven
-                // by firmware on the vendor interface when present.
                 send_lamparray(&dev.path, rgb[0], rgb[1], rgb[2], brightness_percent)
             }
         }
@@ -338,8 +323,6 @@ mod tests {
 
     #[test]
     fn vendor_report_matches_reference_bytes() {
-        // Reference vector from the CVH control center:
-        // body [00 08 00 01 0A 64 02 01] -> checksum byte.
         let r = vendor_report(Effect::Static, 255, 0, 0, 100, 10);
         assert_eq!(&r[..8], &[0x00, 0x08, 0x00, 0x01, 0x0A, 0x64, 0x01, 0x01]);
         let sum: u8 = r[..8].iter().fold(0u8, |a, b| a.wrapping_add(*b));
@@ -350,7 +333,7 @@ mod tests {
     fn off_sets_zero_brightness() {
         let r = vendor_report(Effect::Off, 10, 20, 30, 90, 5);
         assert_eq!(r[5], 0);
-        assert_eq!(r[3], 0x01); // static effect id reused
+        assert_eq!(r[3], 0x01);
         assert_eq!(r[8], checksum8(&r[..8].try_into().unwrap()));
     }
 
@@ -372,9 +355,9 @@ mod tests {
 
     #[test]
     fn palette_picks_nearest() {
-        assert_eq!(palette_index(0, 180, 255), 4); // blue-ish -> blue
-        assert_eq!(palette_index(250, 250, 250), 7); // white
-        assert_eq!(palette_index(255, 40, 40), 1); // red
+        assert_eq!(palette_index(0, 180, 255), 4);
+        assert_eq!(palette_index(250, 250, 250), 7);
+        assert_eq!(palette_index(255, 40, 40), 1);
     }
 
     #[test]

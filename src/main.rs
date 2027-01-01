@@ -51,13 +51,10 @@ impl FanModeKind {
             "Performance" => Self::Performance,
             "Manual" => Self::Manual,
             "Curve" => Self::Curve,
-            // "Balanced" was the old name for EC Normal/Auto on this driver.
             _ => Self::Auto,
         }
     }
 
-    /// Hardware fan_mode value for the fixed EC modes. Manual/Curve drive the
-    /// EC Fixed mode (5) through the speed helper instead.
     fn hw_mode(self) -> Option<i64> {
         match self {
             Self::Auto => Some(0),
@@ -194,16 +191,40 @@ impl Default for AppConfig {
             saved_rgb_effect: "Static".into(),
             saved_rgb_color: [72, 196, 240],
             fan_curve_cpu: vec![
-                CurvePoint { temp_c: 40.0, duty_pct: 25.0 },
-                CurvePoint { temp_c: 60.0, duty_pct: 45.0 },
-                CurvePoint { temp_c: 75.0, duty_pct: 70.0 },
-                CurvePoint { temp_c: 90.0, duty_pct: 100.0 },
+                CurvePoint {
+                    temp_c: 40.0,
+                    duty_pct: 25.0,
+                },
+                CurvePoint {
+                    temp_c: 60.0,
+                    duty_pct: 45.0,
+                },
+                CurvePoint {
+                    temp_c: 75.0,
+                    duty_pct: 70.0,
+                },
+                CurvePoint {
+                    temp_c: 90.0,
+                    duty_pct: 100.0,
+                },
             ],
             fan_curve_gpu: vec![
-                CurvePoint { temp_c: 40.0, duty_pct: 30.0 },
-                CurvePoint { temp_c: 65.0, duty_pct: 55.0 },
-                CurvePoint { temp_c: 80.0, duty_pct: 85.0 },
-                CurvePoint { temp_c: 90.0, duty_pct: 100.0 },
+                CurvePoint {
+                    temp_c: 40.0,
+                    duty_pct: 30.0,
+                },
+                CurvePoint {
+                    temp_c: 65.0,
+                    duty_pct: 55.0,
+                },
+                CurvePoint {
+                    temp_c: 80.0,
+                    duty_pct: 85.0,
+                },
+                CurvePoint {
+                    temp_c: 90.0,
+                    duty_pct: 100.0,
+                },
             ],
             independent_fans: false,
             cpu_boost: true,
@@ -274,7 +295,10 @@ fn detect_ac_online() -> Option<bool> {
     let entries = fs::read_dir("/sys/class/power_supply").ok()?;
     for e in entries.flatten() {
         let p = e.path();
-        if matches!(read_trim(p.join("type")).as_deref(), Some("Mains" | "USB_PD")) {
+        if matches!(
+            read_trim(p.join("type")).as_deref(),
+            Some("Mains" | "USB_PD")
+        ) {
             if let Some(v) = num(p.join("online")) {
                 return Some(v == 1);
             }
@@ -323,9 +347,17 @@ fn read_mem_gb() -> (f32, f32) {
     if let Ok(c) = fs::read_to_string("/proc/meminfo") {
         for line in c.lines() {
             if let Some(r) = line.strip_prefix("MemTotal:") {
-                total_kb = r.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                total_kb = r
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.0);
             } else if let Some(r) = line.strip_prefix("MemAvailable:") {
-                avail_kb = r.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                avail_kb = r
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.0);
             }
         }
     }
@@ -339,7 +371,11 @@ fn read_uptime_str() -> String {
     let Some(s) = read_trim("/proc/uptime") else {
         return "N/A".into();
     };
-    let secs: f64 = s.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let secs: f64 = s
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
     let total = secs as u64;
     format!("{}h {}m {}s", total / 3600, (total % 3600) / 60, total % 60)
 }
@@ -371,7 +407,6 @@ fn read_gpu_full() -> GpuInfo {
         }
     }
 
-    // Min/max power limits are best-effort (older drivers may lack them).
     if let Ok(o) = Command::new("nvidia-smi")
         .args([
             "--query-gpu=power.min_limit,power.max_limit",
@@ -433,7 +468,11 @@ fn read_connectors() -> Vec<ConnectorInfo> {
     };
     for e in entries.flatten() {
         let p = e.path();
-        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        let name = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
         if !name.contains('-') {
             continue;
         }
@@ -455,8 +494,6 @@ fn read_connectors() -> Vec<ConnectorInfo> {
     out
 }
 
-/// Strip ANSI escape sequences (kscreen-doctor colors its output even when
-/// piped in some configurations).
 fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -477,7 +514,6 @@ fn strip_ansi(s: &str) -> String {
     out
 }
 
-/// Parse `kscreen-doctor -o` output into structured outputs/modes.
 fn parse_kscreen_doctor(raw: &str) -> Vec<DisplayOutput> {
     let text = strip_ansi(raw);
     let mut outputs: Vec<DisplayOutput> = Vec::new();
@@ -486,7 +522,6 @@ fn parse_kscreen_doctor(raw: &str) -> Vec<DisplayOutput> {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("Output:") {
             let tokens: Vec<&str> = rest.split_whitespace().collect();
-            // tokens: [id, name, uuid?]
             if tokens.len() >= 2 {
                 outputs.push(DisplayOutput {
                     name: tokens[1].to_string(),
@@ -510,7 +545,6 @@ fn parse_kscreen_doctor(raw: &str) -> Vec<DisplayOutput> {
             out.connected = true;
         }
 
-        // Scan for:  <id>:<w>x<h>@<hz>[!|*]
         let bytes = trimmed.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
@@ -520,7 +554,6 @@ fn parse_kscreen_doctor(raw: &str) -> Vec<DisplayOutput> {
                 while j < bytes.len() && bytes[j].is_ascii_digit() {
                     j += 1;
                 }
-                // Need ':' right after the id digits.
                 if j < bytes.len() && bytes[j] == b':' {
                     let id: u32 = trimmed[start..j].parse().unwrap_or(0);
                     let k = j + 1;
@@ -541,8 +574,6 @@ fn parse_kscreen_doctor(raw: &str) -> Vec<DisplayOutput> {
     outputs
 }
 
-/// Parse `1920x1200@165.01*` starting at `pos` (just after "id:").
-/// Returns the mode and the index just past the parsed token.
 fn parse_mode_at(s: &str, pos: usize, id: u32) -> Option<(OutputMode, usize)> {
     let rest = &s[pos..];
     let x_pos = rest.find('x')?;
@@ -562,7 +593,13 @@ fn parse_mode_at(s: &str, pos: usize, id: u32) -> Option<(OutputMode, usize)> {
         consumed += 1;
     }
     Some((
-        OutputMode { id, width: w, height: h, hz, current },
+        OutputMode {
+            id,
+            width: w,
+            height: h,
+            hz,
+            current,
+        },
         consumed,
     ))
 }
@@ -848,7 +885,7 @@ struct App {
     tdp_slider: i64,
     gpu_boost: i64,
     gpu_boost_sel: i64,
-    kbd_dev: Option<kbd::Device>,
+    kbd_devs: Vec<kbd::Device>,
     kbd_writable: bool,
     kbd_scan_at: Option<Instant>,
     kbd_restore_done: bool,
@@ -933,7 +970,7 @@ impl Default for App {
             tdp_slider: 45,
             gpu_boost: 0,
             gpu_boost_sel: 0,
-            kbd_dev: None,
+            kbd_devs: Vec::new(),
             kbd_writable: false,
             kbd_scan_at: None,
             kbd_restore_done: false,
@@ -1084,15 +1121,11 @@ impl App {
         self.last = None;
     }
 
-    /// Push the current RGB state to the keyboard. Returns Ok on success.
-    fn push_keyboard_rgb(&self) -> Result<(), String> {
-        let dev = self
-            .kbd_dev
-            .as_ref()
-            .ok_or_else(|| "Keyboard HID interface not found".to_string())?;
+    /// Push the current RGB state to the keyboard. Returns the protocol used.
+    fn push_keyboard_rgb(&self) -> Result<kbd::Protocol, String> {
         let effect = kbd::Effect::parse(&self.cfg.saved_rgb_effect);
-        kbd::apply(
-            dev,
+        kbd::apply_any(
+            &self.kbd_devs,
             effect,
             self.cfg.saved_rgb_color,
             self.cfg.rgb_brightness.clamp(0, 100) as u8,
@@ -1102,19 +1135,15 @@ impl App {
 
     fn apply_keyboard_rgb(&mut self) {
         match self.push_keyboard_rgb() {
-            Ok(()) => {
+            Ok(proto) => {
                 self.cfg.rgb_applied = true;
                 self.persist_quiet();
                 let effect = kbd::Effect::parse(&self.cfg.saved_rgb_effect);
-                self.message = format!(
-                    "Keyboard: {} applied ({}).",
-                    effect.name(),
-                    match self.kbd_dev.as_ref().map(|d| d.protocol) {
-                        Some(kbd::Protocol::Vendor) => "firmware effects",
-                        Some(kbd::Protocol::LampArray) => "LampArray static colour",
-                        None => "",
-                    }
-                );
+                let backend = match proto {
+                    kbd::Protocol::Vendor => "firmware effects",
+                    kbd::Protocol::LampArray => "LampArray static colour",
+                };
+                self.message = format!("Keyboard: {} applied ({backend}).", effect.name());
                 self.message_ok = true;
             }
             Err(e) => {
@@ -1216,7 +1245,8 @@ impl App {
                 }
                 "rgb_effect" => self.cfg.saved_rgb_effect = v.into(),
                 "rgb_color" => {
-                    let parts: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    let parts: Vec<u8> =
+                        v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                     if parts.len() == 3 {
                         self.cfg.saved_rgb_color = [parts[0], parts[1], parts[2]];
                     }
@@ -1271,7 +1301,10 @@ impl App {
     fn export_diagnostics(&mut self) {
         let mut r = String::new();
         r.push_str(&format!("gacc16 version: {}\n", env!("CARGO_PKG_VERSION")));
-        r.push_str(&format!("Helper: {HELPER_PATH} version {:?}\n", self.helper_ver));
+        r.push_str(&format!(
+            "Helper: {HELPER_PATH} version {:?}\n",
+            self.helper_ver
+        ));
         r.push_str(&format!("Model: {}\n", self.board_name));
         r.push_str(&format!("BIOS: {}\n", self.bios_ver));
         r.push_str(&format!("Kernel: {}\n", self.kernel_ver));
@@ -1280,15 +1313,32 @@ impl App {
         r.push_str(&format!("Uptime: {}\n", self.uptime));
         r.push_str(&format!("ACPI profile: {}\n", self.platform_profile));
         r.push_str(&format!("ACPI WMI present: {}\n", self.has_acpi_wmi));
-        r.push_str(&format!("Platform dir: {}\n", self.platform_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "none".into())));
-        r.push_str(&format!("hwmon dir: {}\n", self.hwmon_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "none".into())));
-        r.push_str(&format!("EC fan mode: {:?}\n", self.mode));
         r.push_str(&format!(
-            "Keyboard RGB: {} writable={}\n",
-            self.kbd_dev
+            "Platform dir: {}\n",
+            self.platform_dir
                 .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "none".into())
+        ));
+        r.push_str(&format!(
+            "hwmon dir: {}\n",
+            self.hwmon_dir
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "none".into())
+        ));
+        r.push_str(&format!("EC fan mode: {:?}\n", self.mode));
+        let kbd_list = if self.kbd_devs.is_empty() {
+            "not detected".to_string()
+        } else {
+            self.kbd_devs
+                .iter()
                 .map(|d| format!("{} ({:?})", d.path.display(), d.protocol))
-                .unwrap_or_else(|| "not detected".into()),
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        r.push_str(&format!(
+            "Keyboard RGB: {kbd_list} writable={}\n",
             self.kbd_writable
         ));
         r.push_str(&format!("Fans RPM: {:?}\n", self.fans));
@@ -1298,11 +1348,25 @@ impl App {
             self.gpu.name, self.gpu.temp, self.gpu.util, self.gpu.power, self.gpu.power_limit
         ));
         r.push_str(&format!("CPU package power: {:?} W\n", self.cpu_power_w));
-        r.push_str(&format!("Charge limit slider: {} (battery {}%)\n", self.limit, self.bat_cap.map_or("?".into(), |v| v.to_string())));
+        r.push_str(&format!(
+            "Charge limit slider: {} (battery {}%)\n",
+            self.limit,
+            self.bat_cap.map_or("?".into(), |v| v.to_string())
+        ));
         r.push_str("Display outputs:\n");
         for o in &self.outputs {
-            let modes: Vec<String> = o.modes.iter().map(|m| format!("{}x{}@{}", m.width, m.height, m.hz)).collect();
-            r.push_str(&format!("  {} enabled={} connected={} modes=[{}]\n", o.name, o.enabled, o.connected, modes.join(", ")));
+            let modes: Vec<String> = o
+                .modes
+                .iter()
+                .map(|m| format!("{}x{}@{}", m.width, m.height, m.hz))
+                .collect();
+            r.push_str(&format!(
+                "  {} enabled={} connected={} modes=[{}]\n",
+                o.name,
+                o.enabled,
+                o.connected,
+                modes.join(", ")
+            ));
         }
         r.push_str("hwmon:\n");
         for n in &self.hwmon_names {
@@ -1332,7 +1396,7 @@ impl App {
             Ok(o) if o.status.success() => {
                 let mut tags: Vec<String> = String::from_utf8_lossy(&o.stdout)
                     .lines()
-                    .filter_map(|l| l.split('/').last().map(|t| t.to_string()))
+                    .filter_map(|l| l.split('/').next_back().map(|t| t.to_string()))
                     .filter(|t| !t.ends_with("^{}"))
                     .collect();
                 tags.sort_by(|a, b| compare_versions(a, b));
@@ -1380,7 +1444,9 @@ impl App {
             }
         }
         if let Some(bl) = self.backlight_dir.clone() {
-            if let (Some(cur), Some(max)) = (num(bl.join("brightness")), num(bl.join("max_brightness"))) {
+            if let (Some(cur), Some(max)) =
+                (num(bl.join("brightness")), num(bl.join("max_brightness")))
+            {
                 if max > 0 {
                     self.brightness_pct = ((cur * 100) / max).clamp(5, 100);
                 }
@@ -1430,7 +1496,7 @@ impl App {
         // while the Diagnostics tab is open (every ~5 s).
         let logs_due = self
             .last_logs
-            .map_or(true, |t| now.duration_since(t) >= Duration::from_secs(5));
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5));
         if logs_due && (self.logs.is_empty() || self.tab == Tab::Diagnostics) {
             self.logs = read_recent_logs();
             self.last_logs = Some(now);
@@ -1440,15 +1506,15 @@ impl App {
         self.has_fan_mode = self
             .platform_dir
             .as_ref()
-            .map_or(false, |d| d.join("fan_mode").exists());
+            .is_some_and(|d| d.join("fan_mode").exists());
         self.has_custom_fan = self
             .platform_dir
             .as_ref()
-            .map_or(false, |d| d.join("fan_custom_speed").exists());
+            .is_some_and(|d| d.join("fan_custom_speed").exists());
         self.has_charge_limit = self
             .platform_dir
             .as_ref()
-            .map_or(false, |d| d.join("charge_limit").exists());
+            .is_some_and(|d| d.join("charge_limit").exists());
         self.has_cpu_boost = Path::new("/sys/devices/system/cpu/cpufreq/boost").exists()
             || Path::new("/sys/devices/system/cpu/intel_pstate/no_turbo").exists();
         self.has_acpi_wmi = Path::new("/sys/bus/wmi/devices").exists();
@@ -1474,7 +1540,7 @@ impl App {
         // GPU telemetry spawns nvidia-smi; throttle to every 3 s.
         if self
             .last_gpu
-            .map_or(true, |t| now.duration_since(t) >= Duration::from_secs(3))
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(3))
         {
             self.gpu = read_gpu_full();
             self.last_gpu = Some(now);
@@ -1484,7 +1550,7 @@ impl App {
         // immediate rescan after an apply (last_outputs set to None).
         if self
             .last_outputs
-            .map_or(true, |t| now.duration_since(t) >= Duration::from_secs(5))
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
         {
             self.outputs = read_kscreen_outputs();
             if !self.display_inited {
@@ -1500,7 +1566,9 @@ impl App {
                     self.display_inited = true;
                 }
             } else {
-                self.selected_output = self.selected_output.min(self.outputs.len().saturating_sub(1));
+                self.selected_output = self
+                    .selected_output
+                    .min(self.outputs.len().saturating_sub(1));
                 if let Some(out) = self.outputs.get(self.selected_output) {
                     self.selected_mode = self.selected_mode.min(out.modes.len().saturating_sub(1));
                 }
@@ -1511,10 +1579,10 @@ impl App {
         // Keyboard RGB HID interface scan (sysfs reads; throttle to 5 s).
         if self
             .kbd_scan_at
-            .map_or(true, |t| now.duration_since(t) >= Duration::from_secs(5))
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
         {
-            self.kbd_dev = kbd::find_device();
-            self.kbd_writable = self.kbd_dev.as_ref().map_or(false, kbd::is_writable);
+            self.kbd_devs = kbd::find_devices();
+            self.kbd_writable = self.kbd_devs.iter().any(kbd::is_writable);
             self.kbd_scan_at = Some(now);
         }
 
@@ -1532,12 +1600,11 @@ impl App {
         if self.helper_ver >= Some(2)
             && self
                 .last_energy
-                .map_or(true, |t| now.duration_since(t) >= Duration::from_secs(2))
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2))
         {
             if let Ok(s) = self.run_helper(&["energy"]) {
                 if let Ok(uj) = s.trim().parse::<u64>() {
-                    if let (Some(prev), Some(prev_t)) = (self.prev_energy_uj, self.prev_energy_at)
-                    {
+                    if let (Some(prev), Some(prev_t)) = (self.prev_energy_uj, self.prev_energy_at) {
                         let dt = now.duration_since(prev_t).as_secs_f64();
                         if dt > 0.0 {
                             let mut delta = uj as f64 - prev as f64;
@@ -1579,8 +1646,8 @@ impl App {
             self.bat_model = read_trim(b.join("model_name")).unwrap_or_else(|| "N/A".into());
             self.bat_vendor = read_trim(b.join("manufacturer")).unwrap_or_else(|| "N/A".into());
             let full = num(b.join("charge_full")).or_else(|| num(b.join("energy_full")));
-            let design = num(b.join("charge_full_design"))
-                .or_else(|| num(b.join("energy_full_design")));
+            let design =
+                num(b.join("charge_full_design")).or_else(|| num(b.join("energy_full_design")));
             self.bat_health_pct = match (full, design) {
                 (Some(f), Some(d)) if d > 0 => Some((f * 100 / d).clamp(0, 100)),
                 _ => None,
@@ -1604,10 +1671,8 @@ impl App {
             } else {
                 "balanced"
             };
-            if self.platform_profile != target {
-                if self.run_helper(&["profile", target]).is_ok() {
-                    self.platform_profile = target.to_string();
-                }
+            if self.platform_profile != target && self.run_helper(&["profile", target]).is_ok() {
+                self.platform_profile = target.to_string();
             }
         }
 
@@ -1623,17 +1688,18 @@ impl App {
             if hot < THERMAL_CLEAR_C {
                 self.thermal_latch = false;
             }
-            if hot >= THERMAL_GUARD_C && self.mode == Some(5) && !self.thermal_latch {
-                if self.run_helper(&["mode", "0"]).is_ok() {
-                    self.mode = Some(0);
-                    self.fan_mode_kind = FanModeKind::Auto;
-                    self.thermal_latch = true;
-                    self.last_curve_sent = None;
-                    self.message = format!(
-                        "Thermal guard: {hot} C reached, returned fans to EC Auto (Normal)."
-                    );
-                    self.message_ok = false;
-                }
+            if hot >= THERMAL_GUARD_C
+                && self.mode == Some(5)
+                && !self.thermal_latch
+                && self.run_helper(&["mode", "0"]).is_ok()
+            {
+                self.mode = Some(0);
+                self.fan_mode_kind = FanModeKind::Auto;
+                self.thermal_latch = true;
+                self.last_curve_sent = None;
+                self.message =
+                    format!("Thermal guard: {hot} C reached, returned fans to EC Auto (Normal).");
+                self.message_ok = false;
             }
 
             self.history.push(hot as f32);
@@ -1659,11 +1725,11 @@ impl App {
                     eval_curve(&self.cfg.fan_curve_cpu, cpu_t)
                 };
                 let snapped = ((target.round() as i64 / 5) * 5).clamp(CURVE_FLOOR_PCT, 100);
-                if self.last_curve_sent != Some(snapped) {
-                    if self.run_helper(&["speed", &snapped.to_string()]).is_ok() {
-                        self.last_curve_sent = Some(snapped);
-                        self.mode = Some(5);
-                    }
+                if self.last_curve_sent != Some(snapped)
+                    && self.run_helper(&["speed", &snapped.to_string()]).is_ok()
+                {
+                    self.last_curve_sent = Some(snapped);
+                    self.mode = Some(5);
                 }
             }
         }
@@ -1711,7 +1777,7 @@ impl eframe::App for App {
 
         if self
             .last
-            .map_or(true, |t| t.elapsed() >= Duration::from_secs(1))
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
         {
             self.refresh();
         }
@@ -1752,860 +1818,893 @@ impl eframe::App for App {
 impl App {
     fn render_content(&mut self, ui: &mut egui::Ui) {
         match self.tab {
-                    Tab::Dashboard => {
-                        egui::Grid::new("dash_grid")
-                            .num_columns(2)
-                            .spacing([24.0, 8.0])
-                            .show(ui, |ui| {
-                                ui.label("CPU");
-                                let pwr = self
-                                    .cpu_power_w
-                                    .map_or(String::new(), |w| format!(" · {w:.1} W"));
-                                let t = self.temps[0].map_or("N/A".into(), |v| format!("{v} C"));
-                                ui.label(format!("{t} · {:.0}%{pwr}", self.cpu_util_pct));
-                                ui.end_row();
+            Tab::Dashboard => {
+                egui::Grid::new("dash_grid")
+                    .num_columns(2)
+                    .spacing([24.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("CPU");
+                        let pwr = self
+                            .cpu_power_w
+                            .map_or(String::new(), |w| format!(" · {w:.1} W"));
+                        let t = self.temps[0].map_or("N/A".into(), |v| format!("{v} C"));
+                        ui.label(format!("{t} · {:.0}%{pwr}", self.cpu_util_pct));
+                        ui.end_row();
 
-                                ui.label("GPU");
-                                let g = match (self.gpu.temp, self.gpu.util, self.gpu.power) {
-                                    (Some(t), Some(u), Some(w)) => {
-                                        format!("{t} C · {u}% · {w:.1} W")
-                                    }
-                                    (Some(t), Some(u), None) => format!("{t} C · {u}%"),
-                                    _ => "N/A".into(),
-                                };
-                                ui.label(g);
-                                ui.end_row();
-
-                                ui.label("RAM");
-                                ui.label(format!(
-                                    "{:.1} / {:.1} GB",
-                                    self.mem_used_gb, self.mem_total_gb
-                                ));
-                                ui.end_row();
-
-                                ui.label("Battery");
-                                let ac = match self.ac_online {
-                                    Some(true) => "Charging / AC",
-                                    Some(false) => "Discharging",
-                                    None => "Unknown",
-                                };
-                                let cap = self.bat_cap.map_or("N/A".into(), |c| format!("{c}%"));
-                                ui.label(format!("{cap} · {} · {ac}", self.bat_status));
-                                ui.end_row();
-
-                                ui.label("Fan 1 / Fan 2");
-                                let f1 = self.fans[0].map_or("N/A".into(), |v| format!("{v} RPM"));
-                                let f2 = self.fans[1].map_or("N/A".into(), |v| format!("{v} RPM"));
-                                ui.label(format!("{f1} / {f2}"));
-                                ui.end_row();
-
-                                ui.label("Uptime");
-                                ui.label(&self.uptime);
-                                ui.end_row();
-
-                                ui.label("Hardware");
-                                ui.label(format!("{} · BIOS {}", self.board_name, self.bios_ver));
-                                ui.end_row();
-                            });
-                    }
-
-                    Tab::Fans => {
-                        self.helper_status_line(ui);
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            for (kind, name) in [
-                                (FanModeKind::Auto, "Auto"),
-                                (FanModeKind::Quiet, "Quiet"),
-                                (FanModeKind::Performance, "Performance"),
-                                (FanModeKind::Manual, "Manual"),
-                                (FanModeKind::Curve, "Curve"),
-                            ] {
-                                if ui
-                                    .selectable_label(self.fan_mode_kind == kind, name)
-                                    .clicked()
-                                {
-                                    self.fan_mode_kind = kind;
-                                    self.cfg.saved_fan_preset = name.to_string();
-                                    match kind.hw_mode() {
-                                        Some(m) if self.has_fan_mode => {
-                                            self.set_cmd(&["mode", &m.to_string()]);
-                                            self.mode = Some(m);
-                                        }
-                                        _ => {}
-                                    }
-                                    if kind == FanModeKind::Manual {
-                                        self.apply_manual_fan_speed();
-                                    }
-                                    if kind == FanModeKind::Curve {
-                                        self.last_curve_sent = None;
-                                        self.persist_quiet();
-                                    } else if kind != FanModeKind::Manual {
-                                        self.persist_quiet();
-                                    }
-                                }
+                        ui.label("GPU");
+                        let g = match (self.gpu.temp, self.gpu.util, self.gpu.power) {
+                            (Some(t), Some(u), Some(w)) => {
+                                format!("{t} C · {u}% · {w:.1} W")
                             }
-                        });
-                        if let Some(m) = self.mode {
-                            let name = match m {
-                                0 => "Normal/Auto",
-                                1 => "Silent",
-                                2 => "Gaming",
-                                3 => "Custom",
-                                4 => "Auto(custom)",
-                                5 => "Fixed",
-                                _ => "Unknown",
-                            };
-                            ui.label(RichText::new(format!("EC fan mode: {name} ({m})")).weak());
-                        }
-                        if self.thermal_latch {
-                            ui.colored_label(WARN, "Thermal guard active — fans returned to EC Auto. They can be re-controlled after temperatures drop below 80 C.");
-                        }
-                        ui.separator();
-
-                        egui::Grid::new("fans_grid")
-                            .num_columns(3)
-                            .spacing([24.0, 8.0])
-                            .show(ui, |ui| {
-                                for i in 0..2 {
-                                    ui.label(format!("Fan {}", i + 1));
-                                    let rpm =
-                                        self.fans[i].map_or("-".into(), |v| format!("{v} RPM"));
-                                    let temp =
-                                        self.temps[i].map_or("-".into(), |v| format!("{v} C"));
-                                    ui.label(RichText::new(rpm).size(16.0));
-                                    ui.label(RichText::new(temp).size(16.0));
-                                    ui.end_row();
-                                }
-                            });
-
-                        let (r, painter) = ui.allocate_painter(
-                            egui::vec2(ui.available_width(), 96.0),
-                            egui::Sense::hover(),
-                        );
-                        let rect = r.rect;
-                        painter.rect_stroke(
-                            rect,
-                            4.0_f32,
-                            egui::Stroke::new(1.0_f32, Color32::DARK_GRAY),
-                        );
-                        if self.history.len() >= 2 {
-                            let pts: Vec<_> = self
-                                .history
-                                .iter()
-                                .enumerate()
-                                .map(|(i, t)| {
-                                    let denom = (self.history.len() - 1).max(1) as f32;
-                                    egui::pos2(
-                                        rect.left() + rect.width() * (i as f32 / denom),
-                                        rect.bottom()
-                                            - rect.height()
-                                                * ((t - 30.0) / 70.0).clamp(0.0, 1.0),
-                                    )
-                                })
-                                .collect();
-                            painter.add(egui::Shape::line(
-                                pts,
-                                egui::Stroke::new(2.0_f32, ICE),
-                            ));
-                        }
-                        ui.separator();
-
-                        ui.add_enabled_ui(self.has_custom_fan && self.has_fan_mode, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::Slider::new(&mut self.speed, CURVE_FLOOR_PCT..=100)
-                                        .step_by(5.0)
-                                        .suffix("%"),
-                                );
-                                if ui.button("Set fixed speed").clicked() {
-                                    self.apply_manual_fan_speed();
-                                }
-                            });
-                        });
-                        if !self.has_custom_fan || !self.has_fan_mode {
-                            ui.colored_label(WARN, "Fixed/custom fan control is not exposed by the driver on this machine.");
-                        }
-
-                        ui.checkbox(
-                            &mut self.cfg.independent_fans,
-                            "Separate CPU/GPU curves (the higher target is applied)",
-                        );
-
-                        ui.label(RichText::new("Fan curve — CPU").strong());
-                        ui.label(RichText::new("Points should rise left-to-right; the app sorts them when evaluating.").weak());
-                        let mut reset_curves = false;
-                        for pt in &mut self.cfg.fan_curve_cpu {
-                            ui.horizontal(|ui| {
-                                ui.add(egui::Slider::new(&mut pt.temp_c, 30.0..=100.0).suffix(" C"));
-                                ui.add(egui::Slider::new(&mut pt.duty_pct, 0.0..=100.0).suffix("%"));
-                            });
-                        }
-                        if self.cfg.independent_fans {
-                            ui.label(RichText::new("Fan curve — GPU").strong());
-                            for pt in &mut self.cfg.fan_curve_gpu {
-                                ui.horizontal(|ui| {
-                                    ui.add(egui::Slider::new(&mut pt.temp_c, 30.0..=100.0).suffix(" C"));
-                                    ui.add(egui::Slider::new(&mut pt.duty_pct, 0.0..=100.0).suffix("%"));
-                                });
-                            }
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("Reset curves to defaults").clicked() {
-                                reset_curves = true;
-                            }
-                            if ui.button("Save profile").clicked() {
-                                self.save_config_to(&config_file_path());
-                            }
-                            if ui.button("Load profile").clicked() {
-                                self.load_config_from(&config_file_path(), true);
-                            }
-                        });
-                        if reset_curves {
-                            self.cfg.fan_curve_cpu = AppConfig::default().fan_curve_cpu;
-                            self.cfg.fan_curve_gpu = AppConfig::default().fan_curve_gpu;
-                            self.message = "Curves reset to defaults (remember to Save).".into();
-                            self.message_ok = true;
-                        }
-                    }
-
-                    Tab::Profiles => {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("Quiet").clicked() {
-                                self.apply_profile_preset(PerfProfile::Quiet);
-                            }
-                            if ui.button("Balanced").clicked() {
-                                self.apply_profile_preset(PerfProfile::Balanced);
-                            }
-                            if ui.button("Performance").clicked() {
-                                self.apply_profile_preset(PerfProfile::Performance);
-                            }
-                            if ui.button("Gaming").clicked() {
-                                self.apply_profile_preset(PerfProfile::Gaming);
-                            }
-                            if ui.button("Custom").clicked() {
-                                self.perf_profile = PerfProfile::Custom;
-                                self.cfg.saved_profile = "Custom".into();
-                                self.persist_quiet();
-                            }
-                        });
-                        ui.label(format!("Selected profile: {}", self.perf_profile.label()));
-                        ui.separator();
-
-                        // CPU boost
-                        let boost_text = if self.has_cpu_boost {
-                            "CPU boost / Turbo enabled"
-                        } else {
-                            "CPU boost control unavailable"
+                            (Some(t), Some(u), None) => format!("{t} C · {u}%"),
+                            _ => "N/A".into(),
                         };
-                        let resp = ui.add_enabled(
-                            self.has_cpu_boost,
-                            egui::Checkbox::new(&mut self.cfg.cpu_boost, boost_text),
-                        );
-                        if resp.changed() {
-                            let on = self.cfg.cpu_boost;
-                            match self.run_helper(&["boost", if on { "1" } else { "0" }]) {
-                                Ok(_) => {
-                                    self.message = format!("CPU boost {}", if on { "enabled" } else { "disabled" });
-                                    self.message_ok = true;
-                                    self.persist_quiet();
-                                }
-                                Err(e) => {
-                                    self.cfg.cpu_boost = !on;
-                                    self.message = self.helper_error_hint(&["boost"], e);
-                                    self.message_ok = false;
-                                }
-                            }
-                        }
+                        ui.label(g);
+                        ui.end_row();
 
-                        // CPU sustained power limit (RAPL PL1)
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::Slider::new(&mut self.tdp_slider, 10..=125)
-                                    .text("CPU sustained power (PL1)")
-                                    .suffix(" W"),
-                            );
-                            if ui.button("Apply CPU limit").clicked() {
-                                let w = self.tdp_slider;
-                                match self.run_helper(&["tdp", &w.to_string()]) {
-                                    Ok(_) => {
-                                        self.cfg.cpu_power_limit_w = w;
-                                        self.persist_quiet();
-                                        self.message = format!("CPU long-term power limit set to {w} W");
-                                        self.message_ok = true;
-                                    }
-                                    Err(e) => {
-                                        self.message = self.helper_error_hint(&["tdp"], e);
-                                        self.message_ok = false;
-                                    }
-                                }
-                            }
-                        });
-                        if let Some(w) = read_rapl_limit_w() {
-                            ui.label(RichText::new(format!("Current RAPL PL1 limit: {w} W")).weak());
-                        }
+                        ui.label("RAM");
+                        ui.label(format!(
+                            "{:.1} / {:.1} GB",
+                            self.mem_used_gb, self.mem_total_gb
+                        ));
+                        ui.end_row();
 
-                        ui.separator();
-
-                        // GPU telemetry + EC Dynamic Boost
-                        ui.label(RichText::new("GPU power").strong());
-                        let limit_txt = match (self.gpu.power_limit, self.gpu.power_min, self.gpu.power_max) {
-                            (Some(l), Some(lo), Some(hi)) => {
-                                format!("Current draw {:.1} W · limit {:.0} W (allowed {:.0}-{:.0} W via nvidia-smi)",
-                                    self.gpu.power.unwrap_or(0.0), l, lo, hi)
-                            }
-                            (Some(l), _, _) => format!("Current draw {:.1} W · limit {l:.0} W", self.gpu.power.unwrap_or(0.0)),
-                            _ => "GPU power telemetry unavailable (nvidia-smi missing?)".into(),
+                        ui.label("Battery");
+                        let ac = match self.ac_online {
+                            Some(true) => "Charging / AC",
+                            Some(false) => "Discharging",
+                            None => "Unknown",
                         };
-                        ui.label(limit_txt);
-                        ui.label(RichText::new(
-                            "On GeForce laptop GPUs nvidia-smi cannot change the power limit; \
-                             the EC Dynamic Boost level below is the firmware-supported control.",
-                        ).weak());
+                        let cap = self.bat_cap.map_or("N/A".into(), |c| format!("{c}%"));
+                        ui.label(format!("{cap} · {} · {ac}", self.bat_status));
+                        ui.end_row();
 
-                        ui.horizontal(|ui| {
-                            egui::ComboBox::from_label("GPU Boost (EC)")
-                                .selected_text(format!("Level {}", self.gpu_boost_sel))
-                                .show_ui(ui, |ui| {
-                                    for lvl in 0..=3_i64 {
-                                        ui.selectable_value(
-                                            &mut self.gpu_boost_sel,
-                                            lvl,
-                                            format!("Level {lvl}"),
-                                        );
-                                    }
-                                });
-                            if ui.button("Apply GPU boost").clicked() {
-                                let lvl = self.gpu_boost_sel;
-                                match self.run_helper(&["gpu-boost", &lvl.to_string()]) {
-                                    Ok(_) => {
-                                        self.gpu_boost = lvl;
-                                        self.cfg.gpu_boost_mode = lvl;
-                                        self.persist_quiet();
-                                        self.message = format!("GPU Dynamic Boost level {lvl} set");
-                                        self.message_ok = true;
-                                    }
-                                    Err(e) => {
-                                        self.message = self.helper_error_hint(&["gpu-boost"], e);
-                                        self.message_ok = false;
-                                    }
-                                }
-                            }
-                        });
-                        ui.label(RichText::new(format!("Current EC gpu_boost: {}", self.gpu_boost)).weak());
+                        ui.label("Fan 1 / Fan 2");
+                        let f1 = self.fans[0].map_or("N/A".into(), |v| format!("{v} RPM"));
+                        let f2 = self.fans[1].map_or("N/A".into(), |v| format!("{v} RPM"));
+                        ui.label(format!("{f1} / {f2}"));
+                        ui.end_row();
 
-                        ui.separator();
-                        if self.has_platform_profile {
-                            ui.label(format!("ACPI platform profile: {}", self.platform_profile));
-                        } else {
-                            ui.label(RichText::new(
-                                "ACPI platform_profile is not exposed by firmware on this model; \
-                                 preset buttons control the EC fan mode only.",
-                            ).weak());
-                        }
-                    }
+                        ui.label("Uptime");
+                        ui.label(&self.uptime);
+                        ui.end_row();
 
-                    Tab::Gpu => {
-                        egui::Grid::new("gpu_grid")
-                            .num_columns(2)
-                            .spacing([24.0, 8.0])
-                            .show(ui, |ui| {
-                                ui.label("GPU");
-                                ui.label(self.gpu.name.as_deref().unwrap_or("N/A"));
-                                ui.end_row();
-                                ui.label("Driver");
-                                ui.label(self.gpu.driver.as_deref().unwrap_or("N/A"));
-                                ui.end_row();
-                                ui.label("Temperature");
-                                ui.label(self.gpu.temp.map_or("N/A".into(), |v| format!("{v} C")));
-                                ui.end_row();
-                                ui.label("Utilization");
-                                ui.label(self.gpu.util.map_or("N/A".into(), |v| format!("{v}%")));
-                                ui.end_row();
-                                ui.label("VRAM");
-                                let vram = match (self.gpu.vram_used, self.gpu.vram_total) {
-                                    (Some(u), Some(t)) => format!("{u} / {t} MiB"),
-                                    _ => "N/A".into(),
-                                };
-                                ui.label(vram);
-                                ui.end_row();
-                                ui.label("Clock");
-                                ui.label(self.gpu.clk.map_or("N/A".into(), |v| format!("{v} MHz")));
-                                ui.end_row();
-                                ui.label("Power");
-                                ui.label(self.gpu.power.map_or("N/A".into(), |v| format!("{v:.1} W")));
-                                ui.end_row();
-                                ui.label("Power limit");
-                                ui.label(self.gpu.power_limit.map_or("N/A".into(), |v| format!("{v:.0} W")));
-                                ui.end_row();
-                                ui.label("Hybrid Graphics");
-                                ui.label(&self.hybrid_mode);
-                                ui.end_row();
-                                ui.label("MUX Switch");
-                                ui.label(&self.mux_state);
-                                ui.end_row();
-                            });
-                        ui.separator();
-                        ui.label(RichText::new("GPU Processes").strong());
-                        if self.gpu.procs.is_empty() {
-                            ui.label(RichText::new("No compute processes reported.").weak());
-                        }
-                        for p in &self.gpu.procs {
-                            ui.monospace(format!("PID {}  {}  {}", p.pid, p.name, p.vram_mib));
-                        }
-                    }
+                        ui.label("Hardware");
+                        ui.label(format!("{} · BIOS {}", self.board_name, self.bios_ver));
+                        ui.end_row();
+                    });
+            }
 
-                    Tab::Battery => {
-                        egui::Grid::new("bat_grid")
-                            .num_columns(2)
-                            .spacing([24.0, 8.0])
-                            .show(ui, |ui| {
-                                ui.label("Charge");
-                                ui.label(self.bat_cap.map_or("N/A".into(), |v| format!("{v}%")));
-                                ui.end_row();
-                                ui.label("Status");
-                                ui.label(&self.bat_status);
-                                ui.end_row();
-                                ui.label("Health");
-                                ui.label(self.bat_health_pct.map_or("N/A".into(), |v| format!("{v}%")));
-                                ui.end_row();
-                                ui.label("Wear Level");
-                                ui.label(self.bat_wear_pct.map_or("N/A".into(), |v| format!("{v}%")));
-                                ui.end_row();
-                                ui.label("Cycle Count");
-                                ui.label(self.bat_cycles.map_or("N/A".into(), |v| v.to_string()));
-                                ui.end_row();
-                                ui.label("Model / Vendor");
-                                ui.label(format!("{} / {}", self.bat_model, self.bat_vendor));
-                                ui.end_row();
-                            });
-                        ui.separator();
-                        if self.has_charge_limit {
-                            ui.horizontal(|ui| {
-                                for preset in [60_i64, 80, 100] {
-                                    if ui.button(format!("{preset}%")).clicked() {
-                                        self.limit = preset;
-                                        self.cfg.saved_charge_limit = preset;
-                                        self.set_cmd(&["limit", &preset.to_string()]);
-                                        self.persist_quiet();
-                                    }
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.add(egui::Slider::new(&mut self.limit, 60..=100).suffix("%"));
-                                if ui.button("Apply limit").clicked() {
-                                    let v = self.limit;
-                                    self.cfg.saved_charge_limit = v;
-                                    self.set_cmd(&["limit", &v.to_string()]);
-                                    self.persist_quiet();
-                                }
-                            });
-                            ui.label(RichText::new(
-                                "The helper enables custom charging mode automatically.",
-                            ).weak());
-                        } else {
-                            ui.colored_label(WARN, "Charge limit node not exposed by the driver on this machine.");
-                        }
-                    }
-
-                    Tab::Display => {
-                        ui.add_enabled_ui(self.backlight_dir.is_some(), |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::Slider::new(&mut self.brightness_pct, 5..=100)
-                                        .suffix("%"),
-                                );
-                                if ui.button("Apply brightness").clicked() {
-                                    let v = self.brightness_pct;
-                                    self.set_cmd(&["brightness", &v.to_string()]);
-                                }
-                            });
-                        });
-                        if self.backlight_dir.is_none() {
-                            ui.colored_label(WARN, "No writable backlight device detected.");
-                        }
-                        ui.separator();
-
-                        if !self.outputs.is_empty() {
-                            let out_names: Vec<String> =
-                                self.outputs.iter().map(|o| o.name.clone()).collect();
-                            let current_out = self
-                                .outputs
-                                .get(self.selected_output)
-                                .map(|o| o.name.as_str())
-                                .unwrap_or("");
-                            ui.horizontal(|ui| {
-                                egui::ComboBox::from_label("Output")
-                                    .selected_text(current_out)
-                                    .show_ui(ui, |ui| {
-                                        for (i, name) in out_names.iter().enumerate() {
-                                            if ui
-                                                .selectable_value(&mut self.selected_output, i, name)
-                                                .clicked()
-                                            {
-                                                if let Some(o) = self.outputs.get(i) {
-                                                    self.selected_mode = o.current.unwrap_or(0);
-                                                }
-                                            }
-                                        }
-                                    });
-
-                                let mode_labels: Vec<String> = self
-                                    .outputs
-                                    .get(self.selected_output)
-                                    .map(|o| {
-                                        o.modes
-                                            .iter()
-                                            .map(|m| {
-                                                format!(
-                                                    "{}x{}@{}Hz{}",
-                                                    m.width,
-                                                    m.height,
-                                                    m.hz.round() as i64,
-                                                    if m.current { " (current)" } else { "" }
-                                                )
-                                            })
-                                            .collect()
-                                    })
-                                    .unwrap_or_default();
-                                let selected_label = mode_labels
-                                    .get(self.selected_mode)
-                                    .cloned()
-                                    .unwrap_or_else(|| "No modes".into());
-                                egui::ComboBox::from_label("Mode")
-                                    .selected_text(selected_label)
-                                    .show_ui(ui, |ui| {
-                                        for (i, label) in mode_labels.iter().enumerate() {
-                                            ui.selectable_value(&mut self.selected_mode, i, label);
-                                        }
-                                    });
-
-                                if ui.button("Apply mode").clicked() {
-                                    if let Some(out) = self.outputs.get(self.selected_output) {
-                                        if let Some(mode) = out.modes.get(self.selected_mode) {
-                                            let target =
-                                                format!("{}.mode.{}", out.name, mode.id);
-                                            match Command::new("kscreen-doctor")
-                                                .args([
-                                                    format!("output.{target}"),
-                                                ])
-                                                .output()
-                                            {
-                                                Ok(o) if o.status.success() => {
-                                                    self.message = format!(
-                                                        "Display mode set: {}x{}@{}",
-                                                        mode.width, mode.height, mode.hz
-                                                    );
-                                                    self.message_ok = true;
-                                                    self.last_outputs = None;
-                                                }
-                                                Ok(o) => {
-                                                    let e = String::from_utf8_lossy(&o.stderr)
-                                                        .trim()
-                                                        .to_string();
-                                                    self.message = if e.is_empty() {
-                                                        format!("kscreen-doctor failed ({})", o.status)
-                                                    } else {
-                                                        e
-                                                    };
-                                                    self.message_ok = false;
-                                                }
-                                                Err(e) => {
-                                                    self.message = format!(
-                                                        "kscreen-doctor unavailable: {e}"
-                                                    );
-                                                    self.message_ok = false;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            });
-                            ui.label(RichText::new("Mode changes are applied through kscreen-doctor (KDE Plasma).").weak());
-                        } else {
-                            ui.colored_label(
-                                WARN,
-                                "kscreen-doctor not available or no outputs reported; \
-                                 install kscreen (KDE) for resolution/refresh control.",
-                            );
-                        }
-
-                        ui.separator();
-                        ui.label(RichText::new("DRM connectors").strong());
-                        for d in &self.connectors {
-                            let state = if d.connected { "connected" } else { "disconnected" };
-                            ui.monospace(format!("{}  {state}  {}", d.name, d.resolution));
-                        }
-                    }
-
-                    Tab::Keyboard => {
-                        // ---- USB HID RGB keyboard (Gigabyte A16 CVH/CTH) ----
-                        let rgb_present = self.kbd_dev.is_some();
-                        match &self.kbd_dev {
-                            Some(dev) => {
-                                let proto = match dev.protocol {
-                                    kbd::Protocol::Vendor => "vendor effects · usage page FF01",
-                                    kbd::Protocol::LampArray => "HID LampArray · usage page 0x59",
-                                };
-                                ui.colored_label(
-                                    OK,
-                                    format!("RGB keyboard: {} ({proto})", dev.path.display()),
-                                );
-                                if !self.kbd_writable {
-                                    ui.colored_label(
-                                        WARN,
-                                        "Node found but not writable — run the updated installer \
-                                         to install the udev rule, then re-plug the keyboard or \
-                                         log out/in.",
-                                    );
-                                }
-                            }
-                            None => {
-                                ui.colored_label(
-                                    WARN,
-                                    "No Gigabyte USB-HID RGB keyboard (0414:8104/8105) detected.",
-                                );
-                            }
-                        }
-
-                        ui.add_enabled_ui(rgb_present, |ui| {
-                            ui.horizontal(|ui| {
-                                let effects = ["Static", "Breathing", "Wave", "Off"];
-                                egui::ComboBox::from_label("Effect")
-                                    .selected_text(&self.cfg.saved_rgb_effect)
-                                    .show_ui(ui, |ui| {
-                                        for e in effects {
-                                            ui.selectable_value(
-                                                &mut self.cfg.saved_rgb_effect,
-                                                e.to_string(),
-                                                e,
-                                            );
-                                        }
-                                    });
-                                if self.kbd_dev.as_ref().map(|d| d.protocol)
-                                    == Some(kbd::Protocol::Vendor)
-                                {
-                                    ui.add(
-                                        egui::Slider::new(&mut self.cfg.rgb_speed, 1..=10)
-                                            .text("Speed (1 fast – 10 slow)"),
-                                    );
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut self.cfg.rgb_brightness,
-                                        0..=100,
-                                    )
-                                    .suffix("%")
-                                    .text("Brightness"),
-                                );
-                                ui.label("Color");
-                                ui.color_edit_button_srgb(&mut self.cfg.saved_rgb_color);
-                            });
-                            ui.horizontal(|ui| {
-                                if ui.button("Apply").clicked() {
-                                    self.apply_keyboard_rgb();
-                                }
-                                if ui.button("Turn off").clicked() {
-                                    self.cfg.saved_rgb_effect = "Off".to_string();
-                                    self.apply_keyboard_rgb();
-                                }
-                            });
-                        });
-
-                        if let Some(dev) = &self.kbd_dev {
-                            match dev.protocol {
-                                kbd::Protocol::Vendor => ui.label(RichText::new(
-                                    "Effects run in keyboard firmware. Color is matched to the \
-                                     firmware's 8-color palette.",
-                                ).weak()),
-                                kbd::Protocol::LampArray => ui.label(RichText::new(
-                                    "LampArray interface supports static full-RGB color; \
-                                     breathing/wave require the vendor interface.",
-                                ).weak()),
-                            };
-                        }
-
-                        ui.separator();
-
-                        // ---- sysfs keyboard backlight (other models) ----
-                        let kbd_available = self.kbd_dir.is_some();
-                        ui.add_enabled_ui(kbd_available, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut self.kbd_brightness,
-                                        0..=self.kbd_max_brightness,
-                                    )
-                                    .text("Backlight"),
-                                );
-                                if ui.button("Apply backlight").clicked() {
-                                    let max = self.kbd_max_brightness.max(1);
-                                    let pct =
-                                        ((self.kbd_brightness as f32 / max as f32) * 100.0) as i64;
-                                    self.set_cmd(&["kbd", &pct.clamp(0, 100).to_string()]);
-                                }
-                            });
-                        });
-                        if !kbd_available {
-                            ui.label(RichText::new(
-                                "No keyboard backlight LED under /sys/class/leds on this model; \
-                                 RGB is controlled over USB HID above.",
-                            ).weak());
-                        }
-                    }
-
-                    Tab::System => {
-                        egui::Grid::new("sys_grid")
-                            .num_columns(2)
-                            .spacing([24.0, 8.0])
-                            .show(ui, |ui| {
-                                ui.label("CPU");
-                                ui.label(&self.cpu_model);
-                                ui.end_row();
-                                ui.label("GPU");
-                                ui.label(self.gpu.name.as_deref().unwrap_or("N/A"));
-                                ui.end_row();
-                                ui.label("RAM");
-                                ui.label(format!("{:.1} GB", self.mem_total_gb));
-                                ui.end_row();
-                                ui.label("BIOS");
-                                ui.label(&self.bios_ver);
-                                ui.end_row();
-                                ui.label("Kernel");
-                                ui.label(&self.kernel_ver);
-                                ui.end_row();
-                                ui.label("Distribution");
-                                ui.label(&self.os_release);
-                                ui.end_row();
-                                ui.label("GPU Driver");
-                                ui.label(self.gpu.driver.as_deref().unwrap_or("N/A"));
-                                ui.end_row();
-                                ui.label("Root helper");
-                                ui.label(match self.helper_ver {
-                                    Some(v) => format!("{HELPER_PATH} (v{v})"),
-                                    None => "not installed".to_string(),
-                                });
-                                ui.end_row();
-                            });
-                        ui.separator();
-                        for s in &self.ssd_info {
-                            ui.monospace(s);
-                        }
-                    }
-
-                    Tab::Diagnostics => {
-                        self.helper_status_line(ui);
-                        ui.add_space(4.0);
-                        Self::badge(ui, "Platform dir", self.platform_dir.is_some());
-                        Self::badge(ui, "ACPI platform_profile", self.has_platform_profile);
-                        Self::badge(ui, "fan_mode", self.has_fan_mode);
-                        Self::badge(ui, "fan_custom_speed", self.has_custom_fan);
-                        Self::badge(ui, "charge_limit", self.has_charge_limit);
-                        Self::badge(ui, "Backlight", self.backlight_dir.is_some());
-                        Self::badge(ui, "Keyboard LED", self.kbd_dir.is_some());
-                        Self::badge(ui, "Keyboard RGB HID", self.kbd_dev.is_some());
-                        Self::badge(ui, "ACPI/WMI", self.has_acpi_wmi);
-                        Self::badge(ui, "NVIDIA driver", self.gpu.driver.is_some());
-                        Self::badge(ui, "kscreen-doctor", !self.outputs.is_empty());
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            ui.text_edit_singleline(&mut self.diag_export_path);
-                            if ui.button("Export report").clicked() {
-                                self.export_diagnostics();
-                            }
-                        });
-                        ui.separator();
-                        for n in &self.hwmon_names {
-                            ui.monospace(n);
-                        }
-                        ui.separator();
-                        for l in &self.logs {
-                            ui.monospace(l);
-                        }
-                    }
-
-                    Tab::Settings => {
+            Tab::Fans => {
+                self.helper_status_line(ui);
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (kind, name) in [
+                        (FanModeKind::Auto, "Auto"),
+                        (FanModeKind::Quiet, "Quiet"),
+                        (FanModeKind::Performance, "Performance"),
+                        (FanModeKind::Manual, "Manual"),
+                        (FanModeKind::Curve, "Curve"),
+                    ] {
                         if ui
-                            .checkbox(&mut self.cfg.dark_theme, "Dark theme")
-                            .changed()
+                            .selectable_label(self.fan_mode_kind == kind, name)
+                            .clicked()
                         {
-                            self.persist_quiet();
-                        }
-                        if ui
-                            .checkbox(&mut self.cfg.start_minimized, "Start minimized")
-                            .on_hover_text("Applies on next launch; restore from the taskbar.")
-                            .changed()
-                        {
-                            if self.cfg.launch_on_login {
-                                if let Err(e) = set_autostart(true, self.cfg.start_minimized) {
-                                    self.message = e;
-                                    self.message_ok = false;
+                            self.fan_mode_kind = kind;
+                            self.cfg.saved_fan_preset = name.to_string();
+                            match kind.hw_mode() {
+                                Some(m) if self.has_fan_mode => {
+                                    self.set_cmd(&["mode", &m.to_string()]);
+                                    self.mode = Some(m);
                                 }
+                                _ => {}
                             }
-                            self.persist_quiet();
+                            if kind == FanModeKind::Manual {
+                                self.apply_manual_fan_speed();
+                            }
+                            if kind == FanModeKind::Curve {
+                                self.last_curve_sent = None;
+                                self.persist_quiet();
+                            } else if kind != FanModeKind::Manual {
+                                self.persist_quiet();
+                            }
                         }
-                        let login = ui.checkbox(
-                            &mut self.cfg.launch_on_login,
-                            "Launch gacc16 when I log in",
+                    }
+                });
+                if let Some(m) = self.mode {
+                    let name = match m {
+                        0 => "Normal/Auto",
+                        1 => "Silent",
+                        2 => "Gaming",
+                        3 => "Custom",
+                        4 => "Auto(custom)",
+                        5 => "Fixed",
+                        _ => "Unknown",
+                    };
+                    ui.label(RichText::new(format!("EC fan mode: {name} ({m})")).weak());
+                }
+                if self.thermal_latch {
+                    ui.colored_label(WARN, "Thermal guard active — fans returned to EC Auto. They can be re-controlled after temperatures drop below 80 C.");
+                }
+                ui.separator();
+
+                egui::Grid::new("fans_grid")
+                    .num_columns(3)
+                    .spacing([24.0, 8.0])
+                    .show(ui, |ui| {
+                        for i in 0..2 {
+                            ui.label(format!("Fan {}", i + 1));
+                            let rpm = self.fans[i].map_or("-".into(), |v| format!("{v} RPM"));
+                            let temp = self.temps[i].map_or("-".into(), |v| format!("{v} C"));
+                            ui.label(RichText::new(rpm).size(16.0));
+                            ui.label(RichText::new(temp).size(16.0));
+                            ui.end_row();
+                        }
+                    });
+
+                let (r, painter) = ui
+                    .allocate_painter(egui::vec2(ui.available_width(), 96.0), egui::Sense::hover());
+                let rect = r.rect;
+                painter.rect_stroke(
+                    rect,
+                    4.0_f32,
+                    egui::Stroke::new(1.0_f32, Color32::DARK_GRAY),
+                );
+                if self.history.len() >= 2 {
+                    let pts: Vec<_> = self
+                        .history
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| {
+                            let denom = (self.history.len() - 1).max(1) as f32;
+                            egui::pos2(
+                                rect.left() + rect.width() * (i as f32 / denom),
+                                rect.bottom() - rect.height() * ((t - 30.0) / 70.0).clamp(0.0, 1.0),
+                            )
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(pts, egui::Stroke::new(2.0_f32, ICE)));
+                }
+                ui.separator();
+
+                ui.add_enabled_ui(self.has_custom_fan && self.has_fan_mode, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Slider::new(&mut self.speed, CURVE_FLOOR_PCT..=100)
+                                .step_by(5.0)
+                                .suffix("%"),
                         );
-                        if login.changed() {
-                            let enabled = self.cfg.launch_on_login;
-                            if let Err(e) = set_autostart(enabled, self.cfg.start_minimized) {
-                                self.cfg.launch_on_login = !enabled;
-                                self.message = format!("Could not update autostart: {e}");
-                                self.message_ok = false;
-                            } else {
-                                self.persist_quiet();
-                                self.message = if enabled {
-                                    "Autostart entry installed.".into()
-                                } else {
-                                    "Autostart entry removed.".into()
-                                };
-                                self.message_ok = true;
-                            }
+                        if ui.button("Set fixed speed").clicked() {
+                            self.apply_manual_fan_speed();
                         }
-                        ui.add_enabled_ui(self.has_platform_profile, |ui| {
-                            if ui
-                                .checkbox(
-                                    &mut self.cfg.auto_profile_switch,
-                                    "Automatic ACPI profile switching (AC vs battery)",
-                                )
-                                .changed()
-                            {
-                                self.persist_quiet();
-                            }
-                        });
-                        if !self.has_platform_profile {
-                            ui.label(RichText::new(
-                                "Automatic profile switching needs /sys/firmware/acpi/platform_profile, which this firmware does not expose.",
-                            ).weak());
-                        }
-                        ui.label(RichText::new(
-                            "A system-tray icon is not included in this build; closing the window exits gacc16.",
-                        ).weak());
-                        ui.separator();
-                        ui.label(format!("Config file: {}", config_file_path().display()));
+                    });
+                });
+                if !self.has_custom_fan || !self.has_fan_mode {
+                    ui.colored_label(
+                        WARN,
+                        "Fixed/custom fan control is not exposed by the driver on this machine.",
+                    );
+                }
+
+                ui.checkbox(
+                    &mut self.cfg.independent_fans,
+                    "Separate CPU/GPU curves (the higher target is applied)",
+                );
+
+                ui.label(RichText::new("Fan curve — CPU").strong());
+                ui.label(
+                    RichText::new(
+                        "Points should rise left-to-right; the app sorts them when evaluating.",
+                    )
+                    .weak(),
+                );
+                let mut reset_curves = false;
+                for pt in &mut self.cfg.fan_curve_cpu {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut pt.temp_c, 30.0..=100.0).suffix(" C"));
+                        ui.add(egui::Slider::new(&mut pt.duty_pct, 0.0..=100.0).suffix("%"));
+                    });
+                }
+                if self.cfg.independent_fans {
+                    ui.label(RichText::new("Fan curve — GPU").strong());
+                    for pt in &mut self.cfg.fan_curve_gpu {
                         ui.horizontal(|ui| {
-                            ui.text_edit_singleline(&mut self.import_export_path);
-                            if ui.button("Export").clicked() {
-                                let p = PathBuf::from(&self.import_export_path);
-                                self.save_config_to(&p);
-                            }
-                            if ui.button("Import").clicked() {
-                                let p = PathBuf::from(&self.import_export_path);
-                                self.load_config_from(&p, true);
-                            }
-                        });
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            if ui.button("Check updates").clicked() {
-                                self.check_updates();
-                            }
-                            ui.label(&self.update_status);
+                            ui.add(egui::Slider::new(&mut pt.temp_c, 30.0..=100.0).suffix(" C"));
+                            ui.add(egui::Slider::new(&mut pt.duty_pct, 0.0..=100.0).suffix("%"));
                         });
                     }
                 }
+                ui.horizontal(|ui| {
+                    if ui.button("Reset curves to defaults").clicked() {
+                        reset_curves = true;
+                    }
+                    if ui.button("Save profile").clicked() {
+                        self.save_config_to(&config_file_path());
+                    }
+                    if ui.button("Load profile").clicked() {
+                        self.load_config_from(&config_file_path(), true);
+                    }
+                });
+                if reset_curves {
+                    self.cfg.fan_curve_cpu = AppConfig::default().fan_curve_cpu;
+                    self.cfg.fan_curve_gpu = AppConfig::default().fan_curve_gpu;
+                    self.message = "Curves reset to defaults (remember to Save).".into();
+                    self.message_ok = true;
+                }
+            }
+
+            Tab::Profiles => {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Quiet").clicked() {
+                        self.apply_profile_preset(PerfProfile::Quiet);
+                    }
+                    if ui.button("Balanced").clicked() {
+                        self.apply_profile_preset(PerfProfile::Balanced);
+                    }
+                    if ui.button("Performance").clicked() {
+                        self.apply_profile_preset(PerfProfile::Performance);
+                    }
+                    if ui.button("Gaming").clicked() {
+                        self.apply_profile_preset(PerfProfile::Gaming);
+                    }
+                    if ui.button("Custom").clicked() {
+                        self.perf_profile = PerfProfile::Custom;
+                        self.cfg.saved_profile = "Custom".into();
+                        self.persist_quiet();
+                    }
+                });
+                ui.label(format!("Selected profile: {}", self.perf_profile.label()));
+                ui.separator();
+
+                // CPU boost
+                let boost_text = if self.has_cpu_boost {
+                    "CPU boost / Turbo enabled"
+                } else {
+                    "CPU boost control unavailable"
+                };
+                let resp = ui.add_enabled(
+                    self.has_cpu_boost,
+                    egui::Checkbox::new(&mut self.cfg.cpu_boost, boost_text),
+                );
+                if resp.changed() {
+                    let on = self.cfg.cpu_boost;
+                    match self.run_helper(&["boost", if on { "1" } else { "0" }]) {
+                        Ok(_) => {
+                            self.message =
+                                format!("CPU boost {}", if on { "enabled" } else { "disabled" });
+                            self.message_ok = true;
+                            self.persist_quiet();
+                        }
+                        Err(e) => {
+                            self.cfg.cpu_boost = !on;
+                            self.message = self.helper_error_hint(&["boost"], e);
+                            self.message_ok = false;
+                        }
+                    }
+                }
+
+                // CPU sustained power limit (RAPL PL1)
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Slider::new(&mut self.tdp_slider, 10..=125)
+                            .text("CPU sustained power (PL1)")
+                            .suffix(" W"),
+                    );
+                    if ui.button("Apply CPU limit").clicked() {
+                        let w = self.tdp_slider;
+                        match self.run_helper(&["tdp", &w.to_string()]) {
+                            Ok(_) => {
+                                self.cfg.cpu_power_limit_w = w;
+                                self.persist_quiet();
+                                self.message = format!("CPU long-term power limit set to {w} W");
+                                self.message_ok = true;
+                            }
+                            Err(e) => {
+                                self.message = self.helper_error_hint(&["tdp"], e);
+                                self.message_ok = false;
+                            }
+                        }
+                    }
+                });
+                if let Some(w) = read_rapl_limit_w() {
+                    ui.label(RichText::new(format!("Current RAPL PL1 limit: {w} W")).weak());
+                }
+
+                ui.separator();
+
+                // GPU telemetry + EC Dynamic Boost
+                ui.label(RichText::new("GPU power").strong());
+                let limit_txt = match (self.gpu.power_limit, self.gpu.power_min, self.gpu.power_max)
+                {
+                    (Some(l), Some(lo), Some(hi)) => {
+                        format!("Current draw {:.1} W · limit {:.0} W (allowed {:.0}-{:.0} W via nvidia-smi)",
+                                    self.gpu.power.unwrap_or(0.0), l, lo, hi)
+                    }
+                    (Some(l), _, _) => format!(
+                        "Current draw {:.1} W · limit {l:.0} W",
+                        self.gpu.power.unwrap_or(0.0)
+                    ),
+                    _ => "GPU power telemetry unavailable (nvidia-smi missing?)".into(),
+                };
+                ui.label(limit_txt);
+                ui.label(
+                    RichText::new(
+                        "On GeForce laptop GPUs nvidia-smi cannot change the power limit; \
+                             the EC Dynamic Boost level below is the firmware-supported control.",
+                    )
+                    .weak(),
+                );
+
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_label("GPU Boost (EC)")
+                        .selected_text(format!("Level {}", self.gpu_boost_sel))
+                        .show_ui(ui, |ui| {
+                            for lvl in 0..=3_i64 {
+                                ui.selectable_value(
+                                    &mut self.gpu_boost_sel,
+                                    lvl,
+                                    format!("Level {lvl}"),
+                                );
+                            }
+                        });
+                    if ui.button("Apply GPU boost").clicked() {
+                        let lvl = self.gpu_boost_sel;
+                        match self.run_helper(&["gpu-boost", &lvl.to_string()]) {
+                            Ok(_) => {
+                                self.gpu_boost = lvl;
+                                self.cfg.gpu_boost_mode = lvl;
+                                self.persist_quiet();
+                                self.message = format!("GPU Dynamic Boost level {lvl} set");
+                                self.message_ok = true;
+                            }
+                            Err(e) => {
+                                self.message = self.helper_error_hint(&["gpu-boost"], e);
+                                self.message_ok = false;
+                            }
+                        }
+                    }
+                });
+                ui.label(RichText::new(format!("Current EC gpu_boost: {}", self.gpu_boost)).weak());
+
+                ui.separator();
+                if self.has_platform_profile {
+                    ui.label(format!("ACPI platform profile: {}", self.platform_profile));
+                } else {
+                    ui.label(
+                        RichText::new(
+                            "ACPI platform_profile is not exposed by firmware on this model; \
+                                 preset buttons control the EC fan mode only.",
+                        )
+                        .weak(),
+                    );
+                }
+            }
+
+            Tab::Gpu => {
+                egui::Grid::new("gpu_grid")
+                    .num_columns(2)
+                    .spacing([24.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("GPU");
+                        ui.label(self.gpu.name.as_deref().unwrap_or("N/A"));
+                        ui.end_row();
+                        ui.label("Driver");
+                        ui.label(self.gpu.driver.as_deref().unwrap_or("N/A"));
+                        ui.end_row();
+                        ui.label("Temperature");
+                        ui.label(self.gpu.temp.map_or("N/A".into(), |v| format!("{v} C")));
+                        ui.end_row();
+                        ui.label("Utilization");
+                        ui.label(self.gpu.util.map_or("N/A".into(), |v| format!("{v}%")));
+                        ui.end_row();
+                        ui.label("VRAM");
+                        let vram = match (self.gpu.vram_used, self.gpu.vram_total) {
+                            (Some(u), Some(t)) => format!("{u} / {t} MiB"),
+                            _ => "N/A".into(),
+                        };
+                        ui.label(vram);
+                        ui.end_row();
+                        ui.label("Clock");
+                        ui.label(self.gpu.clk.map_or("N/A".into(), |v| format!("{v} MHz")));
+                        ui.end_row();
+                        ui.label("Power");
+                        ui.label(self.gpu.power.map_or("N/A".into(), |v| format!("{v:.1} W")));
+                        ui.end_row();
+                        ui.label("Power limit");
+                        ui.label(
+                            self.gpu
+                                .power_limit
+                                .map_or("N/A".into(), |v| format!("{v:.0} W")),
+                        );
+                        ui.end_row();
+                        ui.label("Hybrid Graphics");
+                        ui.label(&self.hybrid_mode);
+                        ui.end_row();
+                        ui.label("MUX Switch");
+                        ui.label(&self.mux_state);
+                        ui.end_row();
+                    });
+                ui.separator();
+                ui.label(RichText::new("GPU Processes").strong());
+                if self.gpu.procs.is_empty() {
+                    ui.label(RichText::new("No compute processes reported.").weak());
+                }
+                for p in &self.gpu.procs {
+                    ui.monospace(format!("PID {}  {}  {}", p.pid, p.name, p.vram_mib));
+                }
+            }
+
+            Tab::Battery => {
+                egui::Grid::new("bat_grid")
+                    .num_columns(2)
+                    .spacing([24.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("Charge");
+                        ui.label(self.bat_cap.map_or("N/A".into(), |v| format!("{v}%")));
+                        ui.end_row();
+                        ui.label("Status");
+                        ui.label(&self.bat_status);
+                        ui.end_row();
+                        ui.label("Health");
+                        ui.label(
+                            self.bat_health_pct
+                                .map_or("N/A".into(), |v| format!("{v}%")),
+                        );
+                        ui.end_row();
+                        ui.label("Wear Level");
+                        ui.label(self.bat_wear_pct.map_or("N/A".into(), |v| format!("{v}%")));
+                        ui.end_row();
+                        ui.label("Cycle Count");
+                        ui.label(self.bat_cycles.map_or("N/A".into(), |v| v.to_string()));
+                        ui.end_row();
+                        ui.label("Model / Vendor");
+                        ui.label(format!("{} / {}", self.bat_model, self.bat_vendor));
+                        ui.end_row();
+                    });
+                ui.separator();
+                if self.has_charge_limit {
+                    ui.horizontal(|ui| {
+                        for preset in [60_i64, 80, 100] {
+                            if ui.button(format!("{preset}%")).clicked() {
+                                self.limit = preset;
+                                self.cfg.saved_charge_limit = preset;
+                                self.set_cmd(&["limit", &preset.to_string()]);
+                                self.persist_quiet();
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut self.limit, 60..=100).suffix("%"));
+                        if ui.button("Apply limit").clicked() {
+                            let v = self.limit;
+                            self.cfg.saved_charge_limit = v;
+                            self.set_cmd(&["limit", &v.to_string()]);
+                            self.persist_quiet();
+                        }
+                    });
+                    ui.label(
+                        RichText::new("The helper enables custom charging mode automatically.")
+                            .weak(),
+                    );
+                } else {
+                    ui.colored_label(
+                        WARN,
+                        "Charge limit node not exposed by the driver on this machine.",
+                    );
+                }
+            }
+
+            Tab::Display => {
+                ui.add_enabled_ui(self.backlight_dir.is_some(), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut self.brightness_pct, 5..=100).suffix("%"));
+                        if ui.button("Apply brightness").clicked() {
+                            let v = self.brightness_pct;
+                            self.set_cmd(&["brightness", &v.to_string()]);
+                        }
+                    });
+                });
+                if self.backlight_dir.is_none() {
+                    ui.colored_label(WARN, "No writable backlight device detected.");
+                }
+                ui.separator();
+
+                if !self.outputs.is_empty() {
+                    let out_names: Vec<String> =
+                        self.outputs.iter().map(|o| o.name.clone()).collect();
+                    let current_out = self
+                        .outputs
+                        .get(self.selected_output)
+                        .map(|o| o.name.as_str())
+                        .unwrap_or("");
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_label("Output")
+                            .selected_text(current_out)
+                            .show_ui(ui, |ui| {
+                                for (i, name) in out_names.iter().enumerate() {
+                                    if ui
+                                        .selectable_value(&mut self.selected_output, i, name)
+                                        .clicked()
+                                    {
+                                        if let Some(o) = self.outputs.get(i) {
+                                            self.selected_mode = o.current.unwrap_or(0);
+                                        }
+                                    }
+                                }
+                            });
+
+                        let mode_labels: Vec<String> = self
+                            .outputs
+                            .get(self.selected_output)
+                            .map(|o| {
+                                o.modes
+                                    .iter()
+                                    .map(|m| {
+                                        format!(
+                                            "{}x{}@{}Hz{}",
+                                            m.width,
+                                            m.height,
+                                            m.hz.round() as i64,
+                                            if m.current { " (current)" } else { "" }
+                                        )
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let selected_label = mode_labels
+                            .get(self.selected_mode)
+                            .cloned()
+                            .unwrap_or_else(|| "No modes".into());
+                        egui::ComboBox::from_label("Mode")
+                            .selected_text(selected_label)
+                            .show_ui(ui, |ui| {
+                                for (i, label) in mode_labels.iter().enumerate() {
+                                    ui.selectable_value(&mut self.selected_mode, i, label);
+                                }
+                            });
+
+                        if ui.button("Apply mode").clicked() {
+                            if let Some(out) = self.outputs.get(self.selected_output) {
+                                if let Some(mode) = out.modes.get(self.selected_mode) {
+                                    let target = format!("{}.mode.{}", out.name, mode.id);
+                                    match Command::new("kscreen-doctor")
+                                        .args([format!("output.{target}")])
+                                        .output()
+                                    {
+                                        Ok(o) if o.status.success() => {
+                                            self.message = format!(
+                                                "Display mode set: {}x{}@{}",
+                                                mode.width, mode.height, mode.hz
+                                            );
+                                            self.message_ok = true;
+                                            self.last_outputs = None;
+                                        }
+                                        Ok(o) => {
+                                            let e = String::from_utf8_lossy(&o.stderr)
+                                                .trim()
+                                                .to_string();
+                                            self.message = if e.is_empty() {
+                                                format!("kscreen-doctor failed ({})", o.status)
+                                            } else {
+                                                e
+                                            };
+                                            self.message_ok = false;
+                                        }
+                                        Err(e) => {
+                                            self.message =
+                                                format!("kscreen-doctor unavailable: {e}");
+                                            self.message_ok = false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    ui.label(
+                        RichText::new(
+                            "Mode changes are applied through kscreen-doctor (KDE Plasma).",
+                        )
+                        .weak(),
+                    );
+                } else {
+                    ui.colored_label(
+                        WARN,
+                        "kscreen-doctor not available or no outputs reported; \
+                                 install kscreen (KDE) for resolution/refresh control.",
+                    );
+                }
+
+                ui.separator();
+                ui.label(RichText::new("DRM connectors").strong());
+                for d in &self.connectors {
+                    let state = if d.connected {
+                        "connected"
+                    } else {
+                        "disconnected"
+                    };
+                    ui.monospace(format!("{}  {state}  {}", d.name, d.resolution));
+                }
+            }
+
+            Tab::Keyboard => {
+                // ---- USB HID RGB keyboard (Gigabyte A16 CVH/CTH) ----
+                let rgb_present = !self.kbd_devs.is_empty();
+                if rgb_present {
+                    for dev in &self.kbd_devs {
+                        let proto = match dev.protocol {
+                            kbd::Protocol::Vendor => "vendor effects · usage page FF01",
+                            kbd::Protocol::LampArray => "HID LampArray · usage page 0x59",
+                        };
+                        ui.colored_label(
+                            OK,
+                            format!("RGB keyboard: {} ({proto})", dev.path.display()),
+                        );
+                    }
+                    if !self.kbd_writable {
+                        ui.colored_label(
+                            WARN,
+                            "Lighting node found but not writable — run the updated installer \
+                             to install the udev rule, then re-plug the keyboard or log out/in.",
+                        );
+                    }
+                } else {
+                    ui.colored_label(
+                        WARN,
+                        "No Gigabyte USB-HID RGB keyboard (0414:8104/8105) detected.",
+                    );
+                }
+
+                ui.add_enabled_ui(rgb_present, |ui| {
+                    ui.horizontal(|ui| {
+                        let effects = ["Static", "Breathing", "Wave", "Off"];
+                        egui::ComboBox::from_label("Effect")
+                            .selected_text(&self.cfg.saved_rgb_effect)
+                            .show_ui(ui, |ui| {
+                                for e in effects {
+                                    ui.selectable_value(
+                                        &mut self.cfg.saved_rgb_effect,
+                                        e.to_string(),
+                                        e,
+                                    );
+                                }
+                            });
+                        if self
+                            .kbd_devs
+                            .iter()
+                            .any(|d| d.protocol == kbd::Protocol::Vendor)
+                        {
+                            ui.add(
+                                egui::Slider::new(&mut self.cfg.rgb_speed, 1..=10)
+                                    .text("Speed (1 fast – 10 slow)"),
+                            );
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Slider::new(&mut self.cfg.rgb_brightness, 0..=100)
+                                .suffix("%")
+                                .text("Brightness"),
+                        );
+                        ui.label("Color");
+                        ui.color_edit_button_srgb(&mut self.cfg.saved_rgb_color);
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Apply").clicked() {
+                            self.apply_keyboard_rgb();
+                        }
+                        if ui.button("Turn off").clicked() {
+                            self.cfg.saved_rgb_effect = "Off".to_string();
+                            self.apply_keyboard_rgb();
+                        }
+                    });
+                });
+
+                if self
+                    .kbd_devs
+                    .iter()
+                    .any(|d| d.protocol == kbd::Protocol::Vendor)
+                {
+                    ui.label(
+                        RichText::new(
+                            "Effects run in keyboard firmware. Color is matched to the \
+                             firmware's 8-color palette.",
+                        )
+                        .weak(),
+                    );
+                } else if self
+                    .kbd_devs
+                    .iter()
+                    .any(|d| d.protocol == kbd::Protocol::LampArray)
+                {
+                    ui.label(
+                        RichText::new(
+                            "LampArray interface supports static full-RGB color; \
+                             breathing/wave require the vendor interface.",
+                        )
+                        .weak(),
+                    );
+                }
+
+                ui.separator();
+
+                // ---- sysfs keyboard backlight (other models) ----
+                let kbd_available = self.kbd_dir.is_some();
+                ui.add_enabled_ui(kbd_available, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Slider::new(
+                                &mut self.kbd_brightness,
+                                0..=self.kbd_max_brightness,
+                            )
+                            .text("Backlight"),
+                        );
+                        if ui.button("Apply backlight").clicked() {
+                            let max = self.kbd_max_brightness.max(1);
+                            let pct = ((self.kbd_brightness as f32 / max as f32) * 100.0) as i64;
+                            self.set_cmd(&["kbd", &pct.clamp(0, 100).to_string()]);
+                        }
+                    });
+                });
+                if !kbd_available {
+                    ui.label(
+                        RichText::new(
+                            "No keyboard backlight LED under /sys/class/leds on this model; \
+                                 RGB is controlled over USB HID above.",
+                        )
+                        .weak(),
+                    );
+                }
+            }
+
+            Tab::System => {
+                egui::Grid::new("sys_grid")
+                    .num_columns(2)
+                    .spacing([24.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("CPU");
+                        ui.label(&self.cpu_model);
+                        ui.end_row();
+                        ui.label("GPU");
+                        ui.label(self.gpu.name.as_deref().unwrap_or("N/A"));
+                        ui.end_row();
+                        ui.label("RAM");
+                        ui.label(format!("{:.1} GB", self.mem_total_gb));
+                        ui.end_row();
+                        ui.label("BIOS");
+                        ui.label(&self.bios_ver);
+                        ui.end_row();
+                        ui.label("Kernel");
+                        ui.label(&self.kernel_ver);
+                        ui.end_row();
+                        ui.label("Distribution");
+                        ui.label(&self.os_release);
+                        ui.end_row();
+                        ui.label("GPU Driver");
+                        ui.label(self.gpu.driver.as_deref().unwrap_or("N/A"));
+                        ui.end_row();
+                        ui.label("Root helper");
+                        ui.label(match self.helper_ver {
+                            Some(v) => format!("{HELPER_PATH} (v{v})"),
+                            None => "not installed".to_string(),
+                        });
+                        ui.end_row();
+                    });
+                ui.separator();
+                for s in &self.ssd_info {
+                    ui.monospace(s);
+                }
+            }
+
+            Tab::Diagnostics => {
+                self.helper_status_line(ui);
+                ui.add_space(4.0);
+                Self::badge(ui, "Platform dir", self.platform_dir.is_some());
+                Self::badge(ui, "ACPI platform_profile", self.has_platform_profile);
+                Self::badge(ui, "fan_mode", self.has_fan_mode);
+                Self::badge(ui, "fan_custom_speed", self.has_custom_fan);
+                Self::badge(ui, "charge_limit", self.has_charge_limit);
+                Self::badge(ui, "Backlight", self.backlight_dir.is_some());
+                Self::badge(ui, "Keyboard LED", self.kbd_dir.is_some());
+                Self::badge(ui, "Keyboard RGB HID", !self.kbd_devs.is_empty());
+                Self::badge(ui, "ACPI/WMI", self.has_acpi_wmi);
+                Self::badge(ui, "NVIDIA driver", self.gpu.driver.is_some());
+                Self::badge(ui, "kscreen-doctor", !self.outputs.is_empty());
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.text_edit_singleline(&mut self.diag_export_path);
+                    if ui.button("Export report").clicked() {
+                        self.export_diagnostics();
+                    }
+                });
+                ui.separator();
+                for n in &self.hwmon_names {
+                    ui.monospace(n);
+                }
+                ui.separator();
+                for l in &self.logs {
+                    ui.monospace(l);
+                }
+            }
+
+            Tab::Settings => {
+                if ui
+                    .checkbox(&mut self.cfg.dark_theme, "Dark theme")
+                    .changed()
+                {
+                    self.persist_quiet();
+                }
+                if ui
+                    .checkbox(&mut self.cfg.start_minimized, "Start minimized")
+                    .on_hover_text("Applies on next launch; restore from the taskbar.")
+                    .changed()
+                {
+                    if self.cfg.launch_on_login {
+                        if let Err(e) = set_autostart(true, self.cfg.start_minimized) {
+                            self.message = e;
+                            self.message_ok = false;
+                        }
+                    }
+                    self.persist_quiet();
+                }
+                let login =
+                    ui.checkbox(&mut self.cfg.launch_on_login, "Launch gacc16 when I log in");
+                if login.changed() {
+                    let enabled = self.cfg.launch_on_login;
+                    if let Err(e) = set_autostart(enabled, self.cfg.start_minimized) {
+                        self.cfg.launch_on_login = !enabled;
+                        self.message = format!("Could not update autostart: {e}");
+                        self.message_ok = false;
+                    } else {
+                        self.persist_quiet();
+                        self.message = if enabled {
+                            "Autostart entry installed.".into()
+                        } else {
+                            "Autostart entry removed.".into()
+                        };
+                        self.message_ok = true;
+                    }
+                }
+                ui.add_enabled_ui(self.has_platform_profile, |ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.cfg.auto_profile_switch,
+                            "Automatic ACPI profile switching (AC vs battery)",
+                        )
+                        .changed()
+                    {
+                        self.persist_quiet();
+                    }
+                });
+                if !self.has_platform_profile {
+                    ui.label(RichText::new(
+                                "Automatic profile switching needs /sys/firmware/acpi/platform_profile, which this firmware does not expose.",
+                            ).weak());
+                }
+                ui.label(RichText::new(
+                            "A system-tray icon is not included in this build; closing the window exits gacc16.",
+                        ).weak());
+                ui.separator();
+                ui.label(format!("Config file: {}", config_file_path().display()));
+                ui.horizontal(|ui| {
+                    ui.text_edit_singleline(&mut self.import_export_path);
+                    if ui.button("Export").clicked() {
+                        let p = PathBuf::from(&self.import_export_path);
+                        self.save_config_to(&p);
+                    }
+                    if ui.button("Import").clicked() {
+                        let p = PathBuf::from(&self.import_export_path);
+                        self.load_config_from(&p, true);
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Check updates").clicked() {
+                        self.check_updates();
+                    }
+                    ui.label(&self.update_status);
+                });
+            }
+        }
 
         if !self.message.is_empty() {
             ui.separator();
@@ -2645,14 +2744,23 @@ fn kbd_cli(args: &[String]) -> ! {
     let brightness = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(80);
     let speed = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(5);
 
-    let Some(dev) = kbd::find_device() else {
+    let devs = kbd::find_devices();
+    if devs.is_empty() {
         eprintln!("No Gigabyte keyboard HID interface found (0414:8104/8105).");
         std::process::exit(2);
-    };
-    println!("Using {} ({:?})", dev.path.display(), dev.protocol);
-    match kbd::apply(&dev, effect, rgb, brightness, speed) {
-        Ok(()) => {
-            println!("OK: {} {:02x}{:02x}{:02x} @ {brightness}%", effect.name(), rgb[0], rgb[1], rgb[2]);
+    }
+    for d in &devs {
+        println!("Found {} ({:?})", d.path.display(), d.protocol);
+    }
+    match kbd::apply_any(&devs, effect, rgb, brightness, speed) {
+        Ok(proto) => {
+            println!(
+                "OK via {proto:?}: {} {:02x}{:02x}{:02x} @ {brightness}%",
+                effect.name(),
+                rgb[0],
+                rgb[1],
+                rgb[2]
+            );
             std::process::exit(0);
         }
         Err(e) => {
@@ -2697,8 +2805,14 @@ mod tests {
     #[test]
     fn curve_evaluation_sorts_unsorted_points() {
         let c = vec![
-            CurvePoint { temp_c: 90.0, duty_pct: 100.0 },
-            CurvePoint { temp_c: 40.0, duty_pct: 20.0 },
+            CurvePoint {
+                temp_c: 90.0,
+                duty_pct: 100.0,
+            },
+            CurvePoint {
+                temp_c: 40.0,
+                duty_pct: 20.0,
+            },
         ];
         assert_eq!(eval_curve(&c, 40.0), 20.0);
         assert_eq!(eval_curve(&c, 90.0), 100.0);
@@ -2709,8 +2823,14 @@ mod tests {
     #[test]
     fn curve_serialization_roundtrip() {
         let c = vec![
-            CurvePoint { temp_c: 40.0, duty_pct: 25.0 },
-            CurvePoint { temp_c: 77.0, duty_pct: 88.0 },
+            CurvePoint {
+                temp_c: 40.0,
+                duty_pct: 25.0,
+            },
+            CurvePoint {
+                temp_c: 77.0,
+                duty_pct: 88.0,
+            },
         ];
         let s = curve_to_string(&c);
         let back = curve_from_string(&s);
@@ -2721,9 +2841,19 @@ mod tests {
 
     #[test]
     fn version_comparison_picks_highest_tag() {
-        assert_eq!(compare_versions("v0.10.0", "v0.9.0"), std::cmp::Ordering::Greater);
-        assert_eq!(compare_versions("0.3.0", "v0.3.0"), std::cmp::Ordering::Equal);
-        let mut tags = vec!["v0.1.0".to_string(), "v0.3.0".to_string(), "v0.2.1".to_string()];
+        assert_eq!(
+            compare_versions("v0.10.0", "v0.9.0"),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_versions("0.3.0", "v0.3.0"),
+            std::cmp::Ordering::Equal
+        );
+        let mut tags = vec![
+            "v0.1.0".to_string(),
+            "v0.3.0".to_string(),
+            "v0.2.1".to_string(),
+        ];
         tags.sort_by(|a, b| compare_versions(a, b));
         assert_eq!(tags.last().unwrap(), "v0.3.0");
     }
@@ -2758,7 +2888,10 @@ mod tests {
         ));
         let mut app = App::default();
         app.cfg.independent_fans = true;
-        app.cfg.fan_curve_cpu = vec![CurvePoint { temp_c: 55.0, duty_pct: 66.0 }];
+        app.cfg.fan_curve_cpu = vec![CurvePoint {
+            temp_c: 55.0,
+            duty_pct: 66.0,
+        }];
         app.cfg.gpu_boost_mode = 2;
         app.cfg.saved_fan_preset = "Curve".into();
         app.write_config(&path).unwrap();
