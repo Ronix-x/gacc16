@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=gacc16
+Exec=/usr/local/bin/gacc16
+Icon=preferences-system
+Categories=System;
